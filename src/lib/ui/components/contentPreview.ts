@@ -168,6 +168,9 @@ export class ImagePreview extends ContentPreview {
 
 		this.add_style_class_name('image-preview');
 
+		// The destroy method is not called when a parent is destroyed
+		this.connect('destroy', () => this._cancellable.cancel());
+
 		if (image.query_exists(null)) {
 			try {
 				const [width, height] = getImageSize(image);
@@ -218,11 +221,6 @@ export class ImagePreview extends ContentPreview {
 				min_height: 0,
 			}),
 		);
-	}
-
-	override destroy() {
-		this._cancellable.cancel();
-		super.destroy();
 	}
 
 	get backgroundSize() {

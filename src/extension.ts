@@ -1,3 +1,4 @@
+import type Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 
@@ -29,7 +30,7 @@ export default class CopyousExtension extends Extension {
 	public hljs: HLJSApi | null | undefined;
 	private hljsMonitor: Gio.FileMonitor | undefined;
 	private hljsLanguages: Map<string, boolean> | undefined;
-	private hljsCallbacks: (() => void)[] | undefined;
+	private hljsCallbacks: Set<() => void> | undefined;
 
 	public themeManager: ThemeManager | undefined;
 
@@ -44,6 +45,7 @@ export default class CopyousExtension extends Extension {
 	public shortcutsManager: ShortcutManager | undefined;
 
 	private entryTracker: ClipboardEntryTracker | undefined;
+	private historyLoadCount: number = 0;
 	private historyTimeoutId: number = -1;
 	private updateHistory: boolean = false;
 
@@ -258,21 +260,23 @@ export default class CopyousExtension extends Extension {
 		);
 	}
 
-	public connectHljsInit(fn: () => void) {
+	public connectHljsInit(fn: () => void, actor: Clutter.Actor) {
 		if (this.hljs != null) return;
 
-		this.hljsCallbacks ??= [];
-		this.hljsCallbacks.push(fn);
+		this.hljsCallbacks ??= new Set();
+		this.hljsCallbacks.add(fn);
+		actor.connect('destroy', () => this.hljsCallbacks?.delete(fn));
 	}
 
 	private async initEntryTracker() {
 		if (!this.entryTracker || !this.entryTracker.shouldInit) return;
 
+		const load = ++this.historyLoadCount;
 		this.clipboardDialog?.clearEntries();
 		const entries = await this.entryTracker.init();
-		for (const entry of entries) {
-			this.clipboardDialog?.addEntry(entry);
-		}
+
+		// Another load can start while waiting for the database
+		if (load === this.historyLoadCount) this.clipboardDialog?.addEntries(entries);
 	}
 
 	private async initHistoryTimeout() {

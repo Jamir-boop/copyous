@@ -8,7 +8,7 @@ import type CopyousExtension from '../../../extension.js';
 import { registerClass } from '../../common/gjs.js';
 import { CustomColorScheme } from '../../common/settings.js';
 import { Language } from '../../database/database.js';
-import { normalizeIndentation, trim } from './label.js';
+import { MIN_LINE_HEIGHT, cut, getPreviewLength, normalizeIndentation, trim } from './label.js';
 
 // https://gitlab.gnome.org/GNOME/gtksourceview/-/blob/master/data/styles/Adwaita-dark.xml
 // https://gitlab.gnome.org/GNOME/gtksourceview/-/blob/master/data/styles/Adwaita.xml
@@ -199,6 +199,9 @@ const Light = {
 	'deletion': { fgcolor: 'red_1' },
 };
 
+/** Number of characters at the end of a line that are kept when the line is cut */
+const LINE_END_LENGTH = 8;
+
 export interface CodeLabelConstructorProps {
 	code: string;
 	language: Language | null;
@@ -254,13 +257,13 @@ export function applyTheme(colorScheme: CustomColorScheme | undefined, highlight
 	},
 })
 export class CodeLabel extends St.Label {
-	private readonly _colorSchemeChangedId: number = -1;
-
 	private _code: string = '';
 	private _language: Language | null = null;
 	private _tabWidth = 4;
 	private _syntaxHighlighting = true;
 	private _showLineNumbers = true;
+
+	private _previewSize: [number, number] | null = null;
 
 	private _highlighted: string = '';
 
@@ -283,25 +286,12 @@ export class CodeLabel extends St.Label {
 		this._tabWidth = params.tabWidth;
 
 		// Update text when global color scheme changes
-		if (this.ext.themeManager) {
-			this._colorSchemeChangedId = this.ext.themeManager?.connect(
-				'notify::color-scheme',
-				this.updateText.bind(this),
-			);
-		}
+		this.ext.themeManager?.connectObject('notify::color-scheme', this.updateText.bind(this), this);
 
 		// Update text after hljs is loaded
-		this.ext.connectHljsInit(this.updateText.bind(this));
+		this.ext.connectHljsInit(this.updateText.bind(this), this);
 
 		this.updateText();
-	}
-
-	override destroy(): void {
-		if (this._colorSchemeChangedId >= 0) {
-			this.ext.themeManager?.disconnect(this._colorSchemeChangedId);
-		}
-
-		super.destroy();
 	}
 
 	get code() {
@@ -359,28 +349,68 @@ export class CodeLabel extends St.Label {
 		this.notify('tab-width');
 	}
 
+	/** Limits the rendered text to what fits in an area of `width` by `height`, `code` keeps the full text */
+	public setPreviewSize(width: number, height: number) {
+		if (this._previewSize?.[0] === width && this._previewSize[1] === height) return;
+		this._previewSize = [width, height];
+		this.updateText();
+	}
+
+	private cutToPreview(text: string): string {
+		if (!this._previewSize) return text;
+
+		const [width, height] = this._previewSize;
+		const maxLength = getPreviewLength(width, height);
+		if (text.length <= maxLength) return text;
+
+		// A single line wraps, but multiple lines do not and need a limit per line to show all lines that fit
+		const lineCount = Math.ceil(height / MIN_LINE_HEIGHT);
+		const lines = text.split('\n', lineCount);
+		if (lines.length === 1) return cut(text, maxLength);
+
+		const preview = lines.join('\n');
+		if (preview.length <= maxLength) return preview;
+
+		// Keep the end of a cut line, since it can close a string or comment that changes the highlighting of the next lines
+		const lineLength = Math.floor(maxLength / lineCount) - 1 - LINE_END_LENGTH;
+		return lines
+			.map((line) =>
+				line.length > lineLength + LINE_END_LENGTH
+					? cut(line, lineLength) + line.slice(-LINE_END_LENGTH).replace(/^[\uDC00-\uDFFF]/, '')
+					: line,
+			)
+			.join('\n');
+	}
+
 	private updateText() {
 		if (this._code == null) return;
 
 		// Trim indentation before highlighting to prevent empty lines
 		let text = normalizeIndentation(trim(this._code), this.tabWidth);
+		let language: string | undefined;
 		if (this.syntaxHighlighting && this.ext.hljs != null) {
-			const language =
-				this.language && this.ext.hljs.getLanguage(this.language.id) != null ? this.language.id : null;
+			language =
+				this.language && this.ext.hljs.getLanguage(this.language.id) != null ? this.language.id : undefined;
 
-			const result = language ? this.ext.hljs.highlight(text, { language }) : this.ext.hljs.highlightAuto(text);
-			text = applyTheme(this.ext.themeManager?.colorScheme, result.value);
+			// Detect the language of the full text and store it
+			if (!language) {
+				language = this.ext.hljs.highlightAuto(text).language;
+				if (language) {
+					const id = language;
+					const name = this.ext.hljs.getLanguage(id)?.name ?? id;
 
-			// Store language
-			if (!language && result.language) {
-				const id = result.language;
-				const name = this.ext.hljs.getLanguage(id)?.name ?? id;
-
-				this._language = { id, name: id.length < name.length - 3 ? id.charAt(0) + id.slice(1) : name };
-				this.notify('language');
+					this._language = { id, name: id.length < name.length - 3 ? id.charAt(0) + id.slice(1) : name };
+					this.notify('language');
+				}
 			}
+		}
+
+		const preview = this.cutToPreview(text);
+		if (language) {
+			const result = this.ext.hljs!.highlight(preview, { language });
+			text = applyTheme(this.ext.themeManager?.colorScheme, result.value);
 		} else {
-			text = GLib.markup_escape_text(text, text.length);
+			text = GLib.markup_escape_text(preview, -1);
 		}
 
 		this._highlighted = text;

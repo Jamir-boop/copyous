@@ -1,4 +1,5 @@
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import St from 'gi://St';
 
 import type CopyousExtension from '../../extension.js';
@@ -14,11 +15,28 @@ import { ClipboardItem } from './items/clipboardItem.js';
 import { State, StatusItem } from './items/statusItem.js';
 import { SearchChange, SearchQuery } from './searchEntry.js';
 
+/** Time in ms between two slices of warming cards, about one frame */
+const WARM_INTERVAL = 16;
+
+/** Time in µs after which a slice of warming cards ends */
+const WARM_SLICE = 4000;
+
+/** Maximum number of cards in a slice, which limits the layout and paint work of the next frame */
+const WARM_SLICE_CARDS = 4;
+
+/**
+ * Cards start cold, i.e. without their content. Cards are warmed before they enter the viewport, all other cards are
+ * warmed in slices.
+ */
 @registerClass()
 export class ClipboardScrollContainer extends St.BoxLayout {
 	private readonly _statusItem: StatusItem;
 	private _lastFocus: Clutter.Actor | null = null;
 	private _lastQuery: SearchQuery | null = null;
+
+	private _viewportChanged: boolean = false;
+	private _warmSourceId: number = 0;
+	private _onWarm: (() => void) | null = null;
 
 	constructor(ext: CopyousExtension) {
 		super({
@@ -50,6 +68,111 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 		}
 
 		this.updatePseudoclasses();
+		this.queueWarmSlice();
+	}
+
+	private get cards(): ClipboardItem[] {
+		return this.get_children().filter(
+			(child) => child instanceof ClipboardItem && child.visible,
+		) as ClipboardItem[];
+	}
+
+	private get adjustment(): St.Adjustment {
+		return this.orientation === Clutter.Orientation.HORIZONTAL ? this.hadjustment : this.vadjustment;
+	}
+
+	/** The start and end of the last allocation of a child, relative to the start of the scroll direction */
+	private getExtents(child: Clutter.Actor): [number, number] {
+		const { x1, y1, x2, y2 } = child.allocation;
+		if (this.orientation === Clutter.Orientation.VERTICAL) return [y1, y2];
+		if (this.text_direction !== Clutter.TextDirection.RTL) return [x1, x2];
+
+		const upper = this.adjustment.upper;
+		return [upper - x2, upper - x1];
+	}
+
+	/**
+	 * Warms the cards from the first one to the end of the viewport. This includes the cards before the viewport, since
+	 * a card that changes its height would move the cards in the viewport.
+	 * @param target If set, also warm the cards of the viewport centered on this card
+	 */
+	private warmCards(target: Clutter.Actor | null = null): void {
+		if (!this.mapped) return;
+
+		const { value, page_size: pageSize } = this.adjustment;
+		let end = value + pageSize;
+		let shrunk = 0;
+		for (const card of this.cards) {
+			const [cardStart, cardEnd] = this.getExtents(card);
+			if (!target && cardStart - shrunk >= end) break;
+
+			if (card.cold) {
+				const [, coldHeight] = card.get_preferred_height(card.width);
+				card.warm();
+				const [, height] = card.get_preferred_height(card.width);
+				shrunk += coldHeight - height;
+			}
+
+			if (card === target) {
+				end = Math.max(end, cardEnd - shrunk + pageSize / 2);
+				target = null;
+			}
+		}
+	}
+
+	/** Warms the cards in the viewport before a frame, not directly when it changes since that can be in an allocation */
+	public update(): void {
+		if (!this._viewportChanged) return;
+		this._viewportChanged = false;
+		this.warmCards();
+	}
+
+	/**
+	 * Updates which cards are painted when the viewport or the cards moved. Cards that are more than one page away are
+	 * transparent, since the fade effect of the scroll view disables culling.
+	 */
+	public updateViewport(): void {
+		this._viewportChanged = true;
+
+		const { value, page_size: pageSize } = this.adjustment;
+		for (const card of this.cards) {
+			const [start, end] = this.getExtents(card);
+			const near = end >= value - pageSize && start <= value + 2 * pageSize;
+			card.opacity = near && !card.cold ? 255 : 0;
+		}
+	}
+
+	/**
+	 * Warms all cards in slices, including cards that are added later
+	 * @param onWarm Called every time that no cold card is left
+	 */
+	public startWarming(onWarm: () => void = () => {}): void {
+		this._onWarm = onWarm;
+		this.queueWarmSlice();
+	}
+
+	public stopWarming(): void {
+		if (this._warmSourceId) GLib.source_remove(this._warmSourceId);
+		this._warmSourceId = 0;
+		this._onWarm = null;
+	}
+
+	private queueWarmSlice(): void {
+		if (!this._onWarm || this._warmSourceId) return;
+
+		this._warmSourceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, WARM_INTERVAL, () => {
+			const end = GLib.get_monotonic_time() + WARM_SLICE;
+			const coldCards = this.cards.filter((card) => card.cold);
+			for (const card of coldCards.slice(0, WARM_SLICE_CARDS)) {
+				card.warm();
+				if (GLib.get_monotonic_time() >= end) break;
+			}
+			if (coldCards.some((card) => card.cold)) return GLib.SOURCE_CONTINUE;
+
+			this._warmSourceId = 0;
+			this._onWarm?.();
+			return GLib.SOURCE_REMOVE;
+		});
 	}
 
 	// Only change pseudo-classes that differ, since every change restyles and relayouts the item
@@ -81,6 +204,10 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 		}
 	}
 
+	public resetFocus(): void {
+		this._lastFocus = null;
+	}
+
 	public focusChild(child: Clutter.Actor, animate: boolean = true): void {
 		if (child.get_parent() !== this) return;
 
@@ -101,6 +228,11 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 
 	public scrollToChild(child: Clutter.Actor, animate: boolean = true): void {
 		if (child.get_parent() !== this) return;
+
+		// Update the layout before and after warming the cards
+		this.get_allocation_box();
+		this.warmCards(child);
+		this.get_allocation_box();
 
 		const box = child.get_allocation_box();
 		let adjustment: St.Adjustment;
@@ -128,18 +260,21 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 		this.insertOrMoveItem(item);
 
 		// Move item when datetime changes
-		item.entry.connect('notify::datetime', () => this.insertOrMoveItem(item, false));
+		item.entry.connectObject('notify::datetime', () => this.insertOrMoveItem(item, false), item);
 
 		// Delete item when deleted
-		item.entry.connect('delete', () => this.removeItem(item));
+		item.entry.connectObject('delete', () => this.removeItem(item), item);
 
 		// Update search only when properties used by search can change.
-		item.entry.connect('notify::content', () => this.updateSearch(item));
-		item.entry.connect('notify::pinned', () => this.updateSearch(item));
-		item.entry.connect('notify::tag', () => this.updateSearch(item));
-		item.entry.connect('notify::type', () => this.updateSearch(item));
-		item.entry.connect('notify::metadata', () => this.updateSearch(item));
-		item.entry.connect('notify::title', () => this.updateSearch(item));
+		// prettier-ignore
+		item.entry.connectObject(
+			'notify::content', () => this.updateSearch(item),
+			'notify::pinned', () => this.updateSearch(item),
+			'notify::tag', () => this.updateSearch(item),
+			'notify::type', () => this.updateSearch(item),
+			'notify::metadata', () => this.updateSearch(item),
+			'notify::title', () => this.updateSearch(item),
+			item);
 	}
 
 	private insertOrMoveItem(item: ClipboardItem, search: boolean = true): void {
@@ -170,7 +305,7 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 		for (const child of this.get_children()) {
 			if (child instanceof ClipboardItem) {
 				focus ||= child.has_key_focus();
-				this.remove_child(child);
+				this.destroyItem(child);
 			}
 		}
 		this.updateVisible();
@@ -179,6 +314,13 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 			// Navigate to the search entry
 			global.focus_manager.get_group(this).navigate_focus(this, St.DirectionType.UP, true);
 		}
+	}
+
+	// Settings and other long-living objects have handlers for the item, so it is only freed when it is destroyed
+	private destroyItem(item: ClipboardItem): void {
+		if (this._lastFocus === item) this._lastFocus = null;
+		this.remove_child(item);
+		item.destroy();
 	}
 
 	public removeItem(child: ClipboardItem): void {
@@ -190,7 +332,7 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 			newFocus = get_next_visible_sibling(child) ?? get_previous_visible_sibling(child);
 		}
 
-		this.remove_child(child);
+		this.destroyItem(child);
 		this.updateVisible();
 
 		if (hasKeyFocus) {
@@ -373,6 +515,21 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 		const res = super.vfunc_navigate_focus(from, tabDirection);
 		this.scrollToFocus();
 		return res;
+	}
+
+	override vfunc_allocate(box: Clutter.ActorBox): void {
+		super.vfunc_allocate(box);
+
+		// The scroll offset depends on the total size in right-to-left text direction, but St only updates it on scrolling
+		if (this.text_direction === Clutter.TextDirection.RTL) this.invalidate_transform();
+
+		this.updateViewport();
+	}
+
+	override vfunc_unmap(): void {
+		this.stopWarming();
+
+		super.vfunc_unmap();
 	}
 
 	override vfunc_map(): void {

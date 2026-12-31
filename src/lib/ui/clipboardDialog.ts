@@ -1,4 +1,5 @@
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gio from 'gi://Gio';
 import Graphene from 'gi://Graphene';
@@ -36,6 +37,18 @@ import { CenterBox, CollapsibleHeaderLayout, FitConstraint } from './layout.js';
 import { SearchEntry, SearchQuery } from './searchEntry.js';
 
 const ANIMATION_TIME = 150;
+
+/** Time in µs after which a slice of creating or styling cards ends */
+const SLICE_TIME = 4000;
+
+/** Time in ms between loading the history and the warm-up */
+const WARM_UP_DELAY = 3000;
+
+/** Time in ms without user input before the dialog is mapped for the warm-up */
+const WARM_UP_USER_IDLE_TIME = 1000;
+
+/** Time in ms to wait for a frame of the warm-up, since a monitor with an unredirected window is not painted */
+const WARM_UP_PAINT_TIMEOUT = 500;
 
 @registerClass()
 class IncognitoButton extends St.Button {
@@ -266,6 +279,14 @@ export class ClipboardDialog extends Clutter.Actor {
 
 	private _orientation: Clutter.Orientation = Clutter.Orientation.HORIZONTAL;
 
+	private readonly _pendingEntries: Set<ClipboardEntry> = new Set();
+	private _pendingEntriesSourceId: number = 0;
+
+	private _warmUpSourceId: number = 0;
+	private _warmUpIdleWatchId: number = 0;
+	private _warmUpPaintId: number = 0;
+	private _warmingUp: boolean = false;
+
 	private readonly _ibusManager: IBusManager.IBusManager;
 
 	private readonly _monitorConstraint: Layout.MonitorConstraint;
@@ -402,6 +423,9 @@ export class ClipboardDialog extends Clutter.Actor {
 	}
 
 	override destroy() {
+		this.cancelWarmUp();
+		this.dropPendingEntries();
+		this._scrollView.stopWarming();
 		(Main.inputMethod as Clutter.InputMethod).disconnectObject(this);
 		this._ibusManager.disconnectObject(this);
 		this.ext.settings.disconnectObject(this);
@@ -426,6 +450,10 @@ export class ClipboardDialog extends Clutter.Actor {
 	public open() {
 		if (this.opened || this._closing) return;
 
+		// Hide the dialog before it is shown normally
+		const warmingUp = this._warmingUp;
+		this.finishWarmUp();
+
 		this._updateCursor = false;
 		this._nextCursor = this._cursor;
 
@@ -440,8 +468,12 @@ export class ClipboardDialog extends Clutter.Actor {
 				: (grab as Clutter.Grab & { get_seat_state(): number }).get_seat_state() !== 3; // Clutter.GrabState.ALL
 		if (grabFailed) {
 			Main.popModal(grab);
+			if (warmingUp) this.scheduleWarmUp();
 			return;
 		}
+
+		// Opening also warms the cards
+		this.cancelWarmUp();
 
 		this._grab = grab;
 		this._monitorConstraint.index = global.display.get_current_monitor();
@@ -487,6 +519,7 @@ export class ClipboardDialog extends Clutter.Actor {
 			scaleY: 1,
 			duration: ANIMATION_TIME,
 			mode,
+			onComplete: () => this._scrollView.startWarming(),
 		});
 	}
 
@@ -496,6 +529,7 @@ export class ClipboardDialog extends Clutter.Actor {
 		this._closing = true;
 		this.opened = false;
 		this._updateCursor = true;
+		this._scrollView.stopWarming();
 		this._clipboardItemMenu.close();
 
 		let mode = Clutter.AnimationMode.LINEAR;
@@ -542,6 +576,146 @@ export class ClipboardDialog extends Clutter.Actor {
 		});
 	}
 
+	/**
+	 * Does the work of the first opening ahead of time, without blocking the main loop for longer than a frame.
+	 *
+	 * Resolves the styles while the dialog is hidden, then maps and paints the dialog invisibly when the user is idle.
+	 */
+	private scheduleWarmUp() {
+		this.cancelWarmUp();
+		if (this.opened || this._closing) return;
+
+		const actors: Clutter.Actor[] = [this];
+		const styleSlice = () => {
+			const end = GLib.get_monotonic_time() + SLICE_TIME;
+			for (let actor = actors.pop(); actor; actor = actors.pop()) {
+				// The actor can be removed between two slices
+				if (!actor.get_stage()) continue;
+				if (actor instanceof St.Widget) actor.ensure_style();
+				actors.push(...actor.get_children().reverse());
+				if (GLib.get_monotonic_time() >= end) return GLib.SOURCE_CONTINUE;
+			}
+
+			this._warmUpSourceId = 0;
+			const idleMonitor = global.backend.get_core_idle_monitor();
+			this._warmUpIdleWatchId = idleMonitor.add_idle_watch(WARM_UP_USER_IDLE_TIME, () => {
+				idleMonitor.remove_watch(this._warmUpIdleWatchId);
+				this._warmUpIdleWatchId = 0;
+				this.startWarmUp();
+			});
+			return GLib.SOURCE_REMOVE;
+		};
+
+		this._warmUpSourceId = GLib.timeout_add(GLib.PRIORITY_LOW, WARM_UP_DELAY, () => {
+			this._warmUpSourceId = GLib.idle_add(GLib.PRIORITY_LOW, styleSlice);
+			return GLib.SOURCE_REMOVE;
+		});
+	}
+
+	private startWarmUp() {
+		// The monitor constraint needs a monitor
+		if (global.display.get_n_monitors() === 0) return;
+
+		this._warmingUp = true;
+		this._monitorConstraint.index = global.display.get_current_monitor();
+		Shell.util_set_hidden_from_pick(this, true);
+
+		// Fully transparent actors are not painted
+		this._dialog.opacity = 255;
+		this.opacity = 1;
+		this.show();
+
+		// Paint the dialog without cards first to split the work
+		this.afterWarmUpPaint(() => {
+			this._scrollView.startWarming(() => this.afterWarmUpPaint(() => this.finishWarmUp()));
+		});
+	}
+
+	private afterWarmUpPaint(callback: () => void) {
+		// A card that is added while waiting is part of the same frame or a later one
+		if (this._warmUpPaintId) return;
+
+		this._warmUpPaintId = global.stage.connect('after-paint', (_stage, view) => {
+			if (!this._dialog.peek_stage_views().includes(view)) return;
+			this.clearWarmUpSources();
+			callback();
+		});
+		this._dialog.queue_redraw();
+
+		this._warmUpSourceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, WARM_UP_PAINT_TIMEOUT, () => {
+			this._warmUpSourceId = 0;
+			this.clearWarmUpSources();
+			callback();
+			return GLib.SOURCE_REMOVE;
+		});
+	}
+
+	private clearWarmUpSources() {
+		if (this._warmUpSourceId) GLib.source_remove(this._warmUpSourceId);
+		this._warmUpSourceId = 0;
+
+		if (this._warmUpPaintId) global.stage.disconnect(this._warmUpPaintId);
+		this._warmUpPaintId = 0;
+	}
+
+	private finishWarmUp() {
+		if (!this._warmingUp) return;
+
+		this.clearWarmUpSources();
+		this.hide();
+		this.opacity = 255;
+		Shell.util_set_hidden_from_pick(this, false);
+		this._warmingUp = false;
+	}
+
+	private cancelWarmUp() {
+		this.finishWarmUp();
+		this.clearWarmUpSources();
+
+		if (this._warmUpIdleWatchId) global.backend.get_core_idle_monitor().remove_watch(this._warmUpIdleWatchId);
+		this._warmUpIdleWatchId = 0;
+	}
+
+	/** Warms the cards that the next frame shows */
+	private updateCards() {
+		// The warm-up only warms cards in slices
+		if (this._warmingUp || !this._scrollView.mapped) return;
+
+		// Update the layout
+		this.get_allocation_box();
+		this._scrollView.updateCards();
+	}
+
+	/**
+	 * Adds the entries of the loaded history in slices, followed by the warm-up
+	 * @param entries The entries to add
+	 */
+	public addEntries(entries: ClipboardEntry[]): void {
+		for (const entry of entries) {
+			this._pendingEntries.add(entry);
+			entry.connect('delete', () => this._pendingEntries.delete(entry));
+		}
+
+		this._pendingEntriesSourceId ||= GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+			const end = GLib.get_monotonic_time() + SLICE_TIME;
+			for (const entry of this._pendingEntries) {
+				this._pendingEntries.delete(entry);
+				this.addEntry(entry);
+				if (GLib.get_monotonic_time() >= end) return GLib.SOURCE_CONTINUE;
+			}
+
+			this._pendingEntriesSourceId = 0;
+			this.scheduleWarmUp();
+			return GLib.SOURCE_REMOVE;
+		});
+	}
+
+	private dropPendingEntries() {
+		if (this._pendingEntriesSourceId) GLib.source_remove(this._pendingEntriesSourceId);
+		this._pendingEntriesSourceId = 0;
+		this._pendingEntries.clear();
+	}
+
 	public addEntry(entry: ClipboardEntry): void {
 		let item;
 		try {
@@ -585,11 +759,15 @@ export class ClipboardDialog extends Clutter.Actor {
 			'open-menu',
 			(_: unknown, x: number, y: number, w: number, h: number) => {
 				// Connect the menu signal to update the hover state of the item and remove the signal when the menu is closed
-				const signalId = this._clipboardItemMenu.connect('open-state-changed', (_menu, state: boolean) => {
-					item.sync_hover();
-					if (!state) this._clipboardItemMenu.disconnect(signalId);
-					return true;
-				});
+				this._clipboardItemMenu.connectObject(
+					'open-state-changed',
+					(_menu: unknown, state: boolean) => {
+						item.sync_hover();
+						if (!state) this._clipboardItemMenu.disconnectObject(item);
+						return true;
+					},
+					item,
+				);
 
 				this._clipboardItemMenu.arrowAlignment = w === 0 && h === 0 ? 0 : 0.5;
 
@@ -645,6 +823,7 @@ export class ClipboardDialog extends Clutter.Actor {
 	}
 
 	public clearEntries() {
+		this.dropPendingEntries();
 		this._scrollView.clearItems();
 	}
 
@@ -888,11 +1067,26 @@ export class ClipboardDialog extends Clutter.Actor {
 		return Clutter.EVENT_STOP;
 	}
 
+	override vfunc_unmap(): void {
+		global.stage.disconnectObject(this);
+
+		// The search entry resets the search when it is unmapped, which would warm all cards up to the last focus
+		this._scrollView.resetFocus();
+
+		super.vfunc_unmap();
+	}
+
 	override vfunc_map(): void {
 		super.vfunc_map();
 
+		// Emitted after the animations and before the layout of each frame
+		global.stage.connectObject('before-update', () => this.updateCards(), this);
+
 		// Update fit constraint
 		this.updateFitConstraint();
+
+		// Do not take the key focus during the warm-up
+		if (this._warmingUp) return;
 
 		// Navigate to first item
 		if (!this._scrollView.navigate_focus(null, St.DirectionType.DOWN, false)) {

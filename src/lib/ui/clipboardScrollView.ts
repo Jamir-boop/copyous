@@ -46,6 +46,9 @@ export class ClipboardScrollView extends St.ScrollView {
 		this._scrollContainer = new ClipboardScrollContainer(ext);
 		this.set_child(this._scrollContainer);
 
+		this.hadjustment.connect('notify::value', () => this._scrollContainer.updateViewport());
+		this.vadjustment.connect('notify::value', () => this._scrollContainer.updateViewport());
+
 		this.connect('notify::width', this.scrollbarWorkaround.bind(this));
 		this._scrollContainer.connect('notify::width', this.scrollbarWorkaround.bind(this));
 
@@ -96,6 +99,23 @@ export class ClipboardScrollView extends St.ScrollView {
 
 	public search(query: SearchQuery) {
 		this._scrollContainer.search(query);
+	}
+
+	/** Prepares the cards in the viewport for the next frame */
+	public updateCards() {
+		this._scrollContainer.update();
+	}
+
+	public startWarming(onWarm?: () => void) {
+		this._scrollContainer.startWarming(onWarm);
+	}
+
+	public stopWarming() {
+		this._scrollContainer.stopWarming();
+	}
+
+	public resetFocus() {
+		this._scrollContainer.resetFocus();
 	}
 
 	public activateFirst() {

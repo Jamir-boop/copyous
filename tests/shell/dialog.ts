@@ -1,0 +1,518 @@
+import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
+
+import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
+
+import type CopyousExtension from '../../src/extension.js';
+import type { ClipboardEntry } from '../../src/lib/database/database.js';
+import type { ClipboardItem } from '../../src/lib/ui/items/clipboardItem.js';
+import type { CodeItem } from '../../src/lib/ui/items/codeItem.js';
+import { waitForExtensionState } from './performance.js';
+
+export const METRICS = {};
+
+const ENTRY_COUNT = 80;
+const ITEM_HEIGHT = 170;
+const LONG_LINES_INDEX = 7;
+const NEEDLE = 'needle in the last card';
+
+function assert(condition: boolean, message: string): asserts condition {
+	if (!condition) throw new Error(message);
+}
+
+async function waitFor(condition: () => boolean, message: string) {
+	for (let i = 0; i < 500; i++) {
+		if (condition()) return;
+
+		// eslint-disable-next-line no-await-in-loop
+		await Scripting.sleep(20);
+	}
+
+	throw new Error(`Timed out: ${message}`);
+}
+
+function content(i: number): string {
+	if (i === LONG_LINES_INDEX) return Array.from({ length: 40 }, () => 'a'.repeat(1000)).join('\n');
+
+	switch (i % 4) {
+		case 0:
+			return `Short text ${i}`;
+		case 1:
+			return `const value${i} = ${i};\nreturn value${i};`;
+		case 2:
+			return `Long text ${i} 😀 `.repeat(600);
+		default:
+			return `function long${i}() {\n\treturn 'a line of code that does not fit on the card '.repeat(${i});\n}\n`.repeat(
+				90,
+			);
+	}
+}
+
+async function testDialog(extension: CopyousExtension) {
+	const stage = Shell.Global.get().stage;
+	const settings = extension.settings;
+	const dialog = extension.clipboardDialog!;
+	const scrollView = dialog['_scrollView'];
+	const container = scrollView['_scrollContainer'];
+	const searchEntry = dialog['_header'].searchEntry;
+
+	const database = (await import(`${extension.dir.get_uri()}/lib/database/database.js`)) as {
+		ClipboardEntry: typeof ClipboardEntry;
+	};
+	const now = GLib.DateTime.new_now_utc();
+	const createEntry = (i: number, text: string = content(i), language: string = 'javascript') =>
+		new database.ClipboardEntry(
+			i,
+			i % 2 === 0 ? 'Text' : 'Code',
+			text,
+			false,
+			null,
+			now.add_seconds(-i)!,
+			i % 2 === 0 ? null : { language: { id: language, name: language } },
+		);
+
+	const allCards = () =>
+		container.get_children().filter((child: Clutter.Actor) => 'entry' in child) as ClipboardItem[];
+	const cards = () => allCards().filter((card) => card.visible);
+	const name = (card: ClipboardItem) => `card ${card.entry.id}`;
+	const isShown = (card: ClipboardItem) => !card.cold && card.opacity === 255;
+
+	/** The distance in pages between a card and the viewport, based on where they are on the stage */
+	function getDistance(card: ClipboardItem): number {
+		const a = card.get_transformed_extents();
+		const b = scrollView.get_transformed_extents();
+		const [start, end, viewStart, viewEnd] =
+			scrollView.orientation === Clutter.Orientation.VERTICAL
+				? [a.get_y(), a.get_y() + a.get_height(), b.get_y(), b.get_y() + b.get_height()]
+				: [a.get_x(), a.get_x() + a.get_width(), b.get_x(), b.get_x() + b.get_width()];
+
+		// Ignore rounding differences
+		return Math.max(viewStart - end + 1, start - viewEnd + 1, 0) / (viewEnd - viewStart);
+	}
+
+	function expectCards(name_: string) {
+		const visible = cards();
+		const inViewport = visible.filter((card) => getDistance(card) === 0);
+		assert(inViewport.length > 0, `${name_}: no card is inside of the viewport`);
+		for (const card of inViewport) assert(isShown(card), `${name_}: ${name(card)} is blank`);
+
+		for (const card of visible) {
+			if (getDistance(card) <= 1.05) continue;
+			assert(card.opacity === 0, `${name_}: ${name(card)} is painted, but it is far from the viewport`);
+		}
+	}
+
+	// Check every frame, exceptions of signal handlers are only logged
+	let frames = 0;
+	let frameError: Error | undefined;
+	const paintId = stage.connect('before-paint', () => {
+		if (!dialog.opened || cards().length === 0) return;
+		frames++;
+		try {
+			expectCards(`Frame ${frames}`);
+		} catch (error) {
+			frameError ??= error as Error;
+		}
+	});
+
+	async function settle(name_: string) {
+		await Scripting.sleep(250);
+		if (frameError) throw new Error(`${name_}: ${frameError.message}`);
+		if (cards().length > 0) expectCards(name_);
+	}
+
+	async function open() {
+		await waitFor(() => !dialog.mapped, 'the dialog is not closed');
+		dialog.open();
+		assert(dialog.opened, 'The dialog did not open');
+	}
+
+	async function close() {
+		dialog.close();
+		await waitFor(() => !dialog.mapped, 'the dialog did not close');
+	}
+
+	function fill() {
+		dialog.clearEntries();
+		for (let i = 0; i < ENTRY_COUNT; i++) dialog.addEntry(createEntry(i, i === 74 ? NEEDLE : undefined));
+		assert(cards().length === ENTRY_COUNT, `Expected ${ENTRY_COUNT} cards, but got ${cards().length}`);
+		assert(
+			cards().every((card) => card.cold && card.opacity === 0),
+			'New cards are not cold',
+		);
+	}
+
+	async function testLayout(layout: string) {
+		// Open
+		fill();
+		await open();
+		await settle(`${layout}, open`);
+		assert(cards()[0]!.has_key_focus(), `${layout}: the first card is not focused`);
+
+		if (scrollView.orientation === Clutter.Orientation.VERTICAL) {
+			for (const card of cards().filter((c) => getDistance(c) === 0)) {
+				const border =
+					card.get_theme_node().get_vertical_padding() +
+					2 * card.get_theme_node().get_border_width(St.Side.TOP);
+				const [, required] = card['_box'].get_preferred_height(card.width);
+				const expected = Math.min(required + border, ITEM_HEIGHT);
+				assert(
+					Math.abs(card.height - expected) <= 1,
+					`${layout}: ${name(card)} has height ${card.height}, but needs ${expected}`,
+				);
+			}
+			assert(cards()[0]!.height < ITEM_HEIGHT, `${layout}: the card of a short text has the maximum height`);
+		}
+
+		// Rendered text
+		for (const [index, property] of [
+			[2, '_text'],
+			[3, '_code'],
+			[LONG_LINES_INDEX, '_code'],
+		] as const) {
+			const card = cards()[index] as ClipboardItem & Record<string, St.Label>;
+			const label = card[property]!;
+			const length = label.clutter_text.text.length;
+			assert(length > 100 && length < 5000, `${layout}: ${name(card)} renders ${length} characters`);
+			if (index === LONG_LINES_INDEX) {
+				const lineCount = label.clutter_text.text.split('\n').length;
+				assert(lineCount > ITEM_HEIGHT / 10, `${layout}: ${name(card)} renders ${lineCount} lines`);
+			}
+			assert(card.entry.content === content(index), `${layout}: ${name(card)} changed its content`);
+		}
+
+		// All cards are warm after some time
+		await waitFor(() => cards().every((card) => !card.cold), `${layout}: not all cards became warm`);
+		await settle(`${layout}, all warm`);
+
+		// Scroll
+		const adjustment =
+			scrollView.orientation === Clutter.Orientation.VERTICAL ? scrollView.vadjustment : scrollView.hadjustment;
+		adjustment.value = adjustment.upper / 2;
+		await settle(`${layout}, scroll`);
+		await close();
+
+		// Reopen
+		await open();
+		await settle(`${layout}, reopen`);
+		await close();
+
+		// Jump to the last card
+		fill();
+		await open();
+		const last = cards().at(-1)!;
+		assert(last.cold, `${layout}: the last card is warm immediately after opening`);
+		scrollView.selectItem(ENTRY_COUNT - 1);
+		await settle(`${layout}, last card`);
+		assert(isShown(last), `${layout}: the last card is blank`);
+		assert(last.has_key_focus(), `${layout}: the last card is not focused`);
+		assert(getDistance(last) === 0, `${layout}: the last card is outside of the viewport`);
+		await close();
+
+		// Animated scrolling
+		fill();
+		await open();
+		adjustment.ease(adjustment.upper / 3, { duration: 150, mode: Clutter.AnimationMode.EASE_OUT_QUAD });
+		await settle(`${layout}, animated scroll`);
+		await close();
+
+		// Search
+		fill();
+		await open();
+		const late = cards().find((card) => card.entry.content === NEEDLE)!;
+		assert(late.cold, `${layout}: a late card is warm immediately after opening`);
+		searchEntry.text = NEEDLE;
+		await settle(`${layout}, search`);
+		assert(cards().length === 1 && cards()[0] === late, `${layout}: the search did not find the late card`);
+		assert(isShown(late) && getDistance(late) === 0, `${layout}: the found card is not shown`);
+		searchEntry.text = '';
+		await settle(`${layout}, search reset`);
+		assert(cards().length === ENTRY_COUNT, `${layout}: the search reset did not show all cards`);
+		await close();
+
+		// Closing resets the search, but does not warm the cards before the focused one
+		fill();
+		await open();
+		searchEntry.text = NEEDLE;
+		scrollView.selectItem(0);
+		await settle(`${layout}, focus search result`);
+		const coldCount = allCards().filter((card) => card.cold).length;
+		assert(coldCount > ENTRY_COUNT / 2, `${layout}: only ${coldCount} cards are cold while searching`);
+		await close();
+		const closedColdCount = allCards().filter((card) => card.cold).length;
+		assert(closedColdCount === coldCount, `${layout}: closing warmed ${coldCount - closedColdCount} cards`);
+		assert(cards().length === ENTRY_COUNT, `${layout}: closing did not reset the search`);
+		await open();
+
+		// Add and remove
+		adjustment.value = 0;
+		const added = createEntry(-1, 'Added');
+		dialog.addEntry(added);
+		await settle(`${layout}, add`);
+		assert(cards()[0]!.entry === added && isShown(cards()[0]!), `${layout}: the added card is not shown`);
+		added.emit('delete');
+		cards()[1]!.entry.emit('delete');
+		await settle(`${layout}, remove`);
+		assert(cards().length === ENTRY_COUNT - 1, `${layout}: the deleted cards are not removed`);
+		await waitFor(() => cards().every((card) => !card.cold), `${layout}: not all cards became warm again`);
+		await close();
+	}
+
+	const getCodeLabel = (card: ClipboardItem) => (card as CodeItem)['_code'];
+
+	function testHighlighting() {
+		if (!extension.hljs) {
+			console.warn('Skipped the highlighting test, since highlight.js is not installed');
+			return;
+		}
+
+		function highlight(text: string, language: string): string[] {
+			dialog.clearEntries();
+			dialog.addEntry(createEntry(1, text, language));
+			return getCodeLabel(cards()[0]!)['_highlighted'].split('\n');
+		}
+
+		const [sql] = highlight(`select id from {{ ref('users') }} where id = 1`, 'sql');
+		assert(sql!.includes('<span fgcolor='), `The text with an illegal token is not highlighted: ${sql}`);
+
+		// Emoji at both cuts, which are not split
+		const json = (image: string) => `{\n"name": "a",\n"image": "${image}",\n"width": 640,\n"valid": true\n}`;
+		const full = highlight(json('data:'), 'json');
+		for (const image of [
+			'x'.repeat(3000),
+			...['', 'x'].map((start) => start + '😀'.repeat(1500)),
+			...['', 'x'].map((end) => '😀'.repeat(1500) + end),
+		]) {
+			const cut = highlight(json(image), 'json');
+			const length = cut.join('\n').length;
+			assert(length < 3000, `The long line is not cut, ${length} characters are rendered`);
+			assert(cut.join('').isWellFormed(), 'A surrogate pair is split');
+			assert(
+				cut.slice(3).join('\n') === full.slice(3).join('\n'),
+				`A cut line changes the highlighting of the next lines: ${cut.slice(3).join(' ')}`,
+			);
+		}
+	}
+
+	async function testDeletedCards() {
+		const seat = Clutter.get_default_backend().get_default_seat();
+		const pointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
+		const keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+
+		async function click(actor: Clutter.Actor, button: number) {
+			const extents = actor.get_transformed_extents();
+			const { x, y } = extents.get_center();
+			pointer.notify_absolute_motion(GLib.get_monotonic_time(), x, y);
+			await Scripting.sleep(100);
+			pointer.notify_button(GLib.get_monotonic_time(), button, Clutter.ButtonState.PRESSED);
+			pointer.notify_button(GLib.get_monotonic_time(), button, Clutter.ButtonState.RELEASED);
+		}
+
+		const deletions: [string, (card: ClipboardItem) => Promise<void> | void][] = [
+			['delete button', (card) => click(card['_header']['_deleteButton'], Clutter.BUTTON_PRIMARY)],
+			['middle click', (card) => click(card, Clutter.BUTTON_MIDDLE)],
+			[
+				'delete key',
+				() => {
+					keyboard.notify_keyval(GLib.get_monotonic_time(), Clutter.KEY_Delete, Clutter.KeyState.PRESSED);
+					keyboard.notify_keyval(GLib.get_monotonic_time(), Clutter.KEY_Delete, Clutter.KeyState.RELEASED);
+				},
+			],
+			['delete signal', (card) => card.entry.emit('delete')],
+			['clear', () => dialog.clearEntries()],
+		];
+		for (const [method, deleteCard] of deletions) {
+			/* eslint-disable no-await-in-loop */
+			fill();
+			await open();
+			await settle(`Before ${method}`);
+
+			// The last focused card with an open menu
+			scrollView.selectItem(1);
+			await settle(`Focus before ${method}`);
+			const card = cards()[1]!;
+			const { entry } = card;
+			const label = getCodeLabel(card);
+			let destroyed = false;
+			card.connect('destroy', () => (destroyed = true));
+			if (method === 'delete signal') card.emit('open-menu', 0, 0, 0, 0);
+
+			await deleteCard(card);
+			await waitFor(() => !allCards().includes(card), `${method} did not remove the card`);
+			assert(destroyed, `${method} did not destroy the card`);
+			assert(container['_lastFocus'] !== card, `${method}: the destroyed card is still the last focus`);
+
+			// Nothing is called on the destroyed card
+			const calls: string[] = [];
+			for (const [object, names] of [
+				[card, ['set_size', 'search', 'sync_hover']],
+				[label, ['updateLabel']],
+			] as const) {
+				for (const key of names) Object.defineProperty(object, key, { value: () => calls.push(key) });
+			}
+			settings.set_int('item-width', 260);
+			settings.set_int('item-width', 250);
+			entry.title = 'Title';
+			entry.emit('delete');
+			extension.themeManager!.notify('color-scheme');
+			dialog['_clipboardItemMenu'].close();
+			await settle(`After ${method}`);
+			assert(calls.length === 0, `${method}: called ${calls.join(', ')} on the destroyed card`);
+			await close();
+			/* eslint-enable no-await-in-loop */
+		}
+
+		// Callbacks for when highlight.js is loaded
+		const hljs = extension.hljs;
+		try {
+			extension.hljs = null;
+			const getCount = () => extension['hljsCallbacks']?.size ?? 0;
+			const count = getCount();
+			const entry = createEntry(1);
+			dialog.addEntry(entry);
+			assert(getCount() === count + 1, 'The code label does not wait for highlight.js');
+			entry.emit('delete');
+			assert(getCount() === count, 'The destroyed code label still waits for highlight.js');
+		} finally {
+			extension.hljs = hljs;
+		}
+	}
+
+	try {
+		settings.set_boolean('dynamic-item-height', true);
+		settings.set_enum('header-controls-visibility', 0 /* visible */);
+		settings.set_enum('middle-click-action', 2 /* delete */);
+		settings.set_boolean('auto-hide-search', true);
+		settings.set_int('item-width', 250);
+		settings.set_int('item-height', ITEM_HEIGHT);
+
+		settings.set_enum('clipboard-orientation', Clutter.Orientation.VERTICAL);
+		settings.set_int('clipboard-size', 700);
+		testHighlighting();
+		await testDeletedCards();
+		await testLayout('Vertical');
+
+		// The hiding header makes the viewport larger, with a cold card at a different distance each time
+		for (let size = 700; size < 700 + ITEM_HEIGHT; size += 30) {
+			settings.set_int('clipboard-size', size);
+			/* eslint-disable no-await-in-loop */
+			fill();
+			await open();
+			dialog['_header'].updateHeader(true, false);
+			await Scripting.sleep(30);
+			dialog['_header'].updateHeader(false);
+			await settle(`Header animation with size ${size}`);
+			await close();
+			/* eslint-enable no-await-in-loop */
+		}
+
+		settings.set_enum('clipboard-orientation', Clutter.Orientation.HORIZONTAL);
+		settings.set_int('clipboard-size', 1000);
+		await testLayout('Horizontal');
+
+		dialog.set_text_direction(Clutter.TextDirection.RTL);
+		await testLayout('Right-to-left');
+		dialog.set_text_direction(Clutter.TextDirection.LTR);
+
+		// Change the layout while the dialog is open
+		fill();
+		await open();
+		settings.set_enum('clipboard-orientation', Clutter.Orientation.VERTICAL);
+		await settle('Orientation change');
+		settings.set_int('clipboard-size', 1000);
+		await settle('Size change');
+		await close();
+		assert(frames > 100, `Only ${frames} frames were checked`);
+
+		// Load entries, but not the ones that are deleted before their card is created
+		dialog.clearEntries();
+		dialog.addEntries([createEntry(1000)]);
+		dialog.clearEntries();
+		const entries = Array.from({ length: ENTRY_COUNT }, (_, i) => createEntry(i));
+		dialog.addEntries(entries);
+		entries.at(-1)!.emit('delete');
+		await waitFor(() => cards().length >= ENTRY_COUNT - 1, 'the entries were not loaded');
+		await Scripting.sleep(200);
+		const loaded = cards().map((card) => card.entry.id);
+		assert(
+			loaded.join() ===
+				entries
+					.slice(0, -1)
+					.map((entry) => entry.id)
+					.join(),
+			`Loaded the wrong entries ${loaded.join()}`,
+		);
+
+		// Warm-up
+		const focus = stage.key_focus;
+		await waitFor(() => dialog.mapped, 'the warm-up did not start');
+		assert(!dialog.opened, 'The warm-up opened the dialog');
+		const { opacity } = dialog;
+		assert(opacity === 1, `The dialog has opacity ${opacity} during the warm-up`);
+		assert(cards().at(-1)!.cold, 'The warm-up started with warm cards');
+		await waitFor(() => !dialog.mapped, 'the warm-up did not finish');
+		assert(dialog.opacity === 255, 'The dialog is still transparent after the warm-up');
+		assert(stage.key_focus === focus, 'The warm-up changed the key focus');
+		assert(
+			cards().every((card) => !card.cold),
+			'Not all cards are warm after the warm-up',
+		);
+		await open();
+		await settle('Open after the warm-up');
+		await close();
+
+		// Open during the warm-up
+		dialog.clearEntries();
+		dialog.addEntries(entries);
+		await waitFor(() => dialog.mapped, 'the second warm-up did not start');
+		dialog.open();
+		assert(dialog.opened && dialog.opacity === 255, 'The dialog did not open during the warm-up');
+		await settle('Open during the warm-up');
+		assert(cards()[0]!.has_key_focus(), 'The first card is not focused after opening during the warm-up');
+		await close();
+
+		// Destroy during the warm-up, last because the extension no longer has a dialog afterwards
+		dialog.clearEntries();
+		dialog.addEntries(entries);
+		await waitFor(() => dialog.mapped, 'the third warm-up did not start');
+		await Scripting.sleep(50);
+		assert(dialog.mapped, 'The third warm-up finished too early');
+		extension.clipboardDialog = undefined;
+		dialog.destroy();
+		assert(
+			dialog['_warmUpSourceId'] === 0 && dialog['_warmUpPaintId'] === 0 && container['_warmSourceId'] === 0,
+			'The destroyed dialog still has a pending source',
+		);
+		await Scripting.sleep(500);
+	} finally {
+		stage.disconnect(paintId);
+	}
+}
+
+export async function run() {
+	const extension = await waitForExtensionState();
+	const settings = extension.settings;
+	const keys = [
+		'dynamic-item-height',
+		'auto-hide-search',
+		'item-width',
+		'item-height',
+		'clipboard-orientation',
+		'clipboard-size',
+		'header-controls-visibility',
+		'middle-click-action',
+	] as const;
+	const values = keys.map((key) => settings.get_value(key));
+
+	// The history is loaded without waiting for it
+	await waitFor(() => !!extension['entryTracker']?.['_database'], 'the database did not become ready');
+	await Scripting.sleep(1000);
+
+	try {
+		await testDialog(extension);
+	} finally {
+		keys.forEach((key, i) => settings.set_value(key, values[i]!));
+	}
+}

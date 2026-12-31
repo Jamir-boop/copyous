@@ -3,6 +3,11 @@ import St from 'gi://St';
 
 import { registerClass } from '../../common/gjs.js';
 
+// Smaller than any readable text, so that a preview limited by them always fills its area
+const MIN_GLYPH_WIDTH = 2;
+
+export const MIN_LINE_HEIGHT = 8;
+
 interface ConstructorProps {
 	tabWidth: number;
 }
@@ -35,6 +40,24 @@ export function normalizeIndentation(text: string, tabWidth: number): string {
 	return text.replace(new RegExp('^' + ' '.repeat(length), 'gm'), '');
 }
 
+/**
+ * The maximum number of characters that fit in an area
+ * @param width The width of the area in pixels
+ * @param height The height of the area in pixels
+ */
+export function getPreviewLength(width: number, height: number): number {
+	return Math.ceil((width * height) / (MIN_GLYPH_WIDTH * MIN_LINE_HEIGHT));
+}
+
+/**
+ * Cut text without splitting a surrogate pair
+ * @param text The text to cut
+ * @param maxLength The maximum number of characters
+ */
+export function cut(text: string, maxLength: number): string {
+	return text.length > maxLength ? text.slice(0, maxLength).replace(/[\uD800-\uDBFF]$/, '') : text;
+}
+
 @registerClass({
 	Properties: {
 		'label': GObject.ParamSpec.string('label', null, null, GObject.ParamFlags.READWRITE, ''),
@@ -44,6 +67,7 @@ export function normalizeIndentation(text: string, tabWidth: number): string {
 export class Label extends St.Label {
 	private _tabWidth: number = 4;
 	private _label: string = '';
+	private _maxLength: number = Infinity;
 
 	constructor(props: Partial<St.Label.ConstructorProps> & Partial<ConstructorProps>) {
 		super(props);
@@ -80,7 +104,15 @@ export class Label extends St.Label {
 		this.notify('tab-width');
 	}
 
+	/** Limits the rendered text to what fits in an area of `width` by `height`, `label` keeps the full text */
+	public setPreviewSize(width: number, height: number) {
+		const maxLength = getPreviewLength(width, height);
+		if (this._maxLength === maxLength) return;
+		this._maxLength = maxLength;
+		this.updateLabel();
+	}
+
 	private updateLabel() {
-		this.text = normalizeIndentation(trim(this.label), this.tabWidth);
+		this.text = cut(normalizeIndentation(trim(this.label), this.tabWidth), this._maxLength);
 	}
 }

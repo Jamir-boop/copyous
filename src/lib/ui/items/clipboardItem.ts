@@ -52,12 +52,14 @@ export class ClipboardItem extends St.Button {
 			can_focus: true,
 			width: 300,
 			height: 200,
+			opacity: 0,
 		});
 
 		this._box = new St.Widget({
 			style_class: 'clipboard-item-box',
 			x_expand: true,
 			y_expand: true,
+			visible: false,
 			layout_manager: new Clutter.BoxLayout({ orientation: Clutter.Orientation.VERTICAL }),
 		});
 		this.set_child(this._box);
@@ -132,6 +134,17 @@ export class ClipboardItem extends St.Button {
 		const hover = +this.hover * ActiveState.Hover;
 		const active = +(this.get_style_pseudo_class()?.includes('active') ?? false) * ActiveState.Active;
 		return (focus | hover | active) as ActiveState;
+	}
+
+	/** Whether the content is not shown yet, since styling and laying it out is expensive */
+	get cold(): boolean {
+		return !this._box.visible;
+	}
+
+	/** Shows the content and does the style and text layout work, which would otherwise be done in the next frame */
+	public warm() {
+		this._box.show();
+		this._box.get_preferred_height(this.width);
 	}
 
 	public search(query: SearchQuery) {
@@ -288,12 +301,14 @@ export class ClipboardItem extends St.Button {
 		return super.vfunc_key_press_event(event);
 	}
 
-	override vfunc_get_preferred_height(for_width: number): [number, number] {
+	override vfunc_get_preferred_height(_for_width: number): [number, number] {
 		const theme = this.get_theme_node();
 		const border = theme.get_border_width(St.Side.TOP) + theme.get_border_width(St.Side.BOTTOM);
 		const maxHeight = theme.get_max_height();
+		if (this.cold) return [maxHeight, maxHeight];
 
-		const [, nat] = this._box.get_preferred_height(for_width);
+		// The width of a card is fixed, while a layout asks for more different widths than Clutter caches
+		const [, nat] = this._box.get_preferred_height(this.width);
 		const height = Math.min(nat + border, maxHeight);
 		return [height, height];
 	}

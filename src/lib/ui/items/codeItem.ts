@@ -48,9 +48,18 @@ export class CodeItem extends ClipboardItem {
 			this,
 		);
 
-		this.ext.settings.connectObject('changed::tab-width', this.updateCode.bind(this), this._code);
+		this.ext.settings.connectObject(
+			'changed::tab-width',
+			this.updateCode.bind(this),
+			'changed::item-width',
+			this.updateCode.bind(this),
+			'changed::item-height',
+			this.updateCode.bind(this),
+			this._code,
+		);
 
 		// Update label
+		this.updateCode();
 		this.entry.bind_property('content', this._code, 'code', GObject.BindingFlags.SYNC_CREATE);
 		this.entry.connectObject(
 			'notify::content',
@@ -64,7 +73,6 @@ export class CodeItem extends ClipboardItem {
 			this,
 		);
 
-		this.updateCode();
 		this.updateCodeInfo();
 
 		// Update metadata
@@ -77,6 +85,7 @@ export class CodeItem extends ClipboardItem {
 		this._code.syntaxHighlighting = this.codeItemSettings.get_boolean('syntax-highlighting');
 		this._code.showLineNumbers = this.codeItemSettings.get_boolean('show-line-numbers');
 		this._code.tabWidth = this.ext.settings.get_int('tab-width');
+		this._code.setPreviewSize(this.ext.settings.get_int('item-width'), this.ext.settings.get_int('item-height'));
 	}
 
 	private updateCodeInfo() {

@@ -83,6 +83,9 @@ export class LinkPreview extends St.Widget {
 		this._singleUrl.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
 		this.add_child(this._singleUrl);
 
+		// The destroy method is not called when a parent is destroyed
+		this.connect('destroy', () => this._cancellable.cancel());
+
 		this.configureMetadata();
 	}
 
@@ -287,11 +290,6 @@ export class LinkPreview extends St.Widget {
 			this._singleUrl.opacity = 255;
 			this._singleUrl.allocate(Clutter.ActorBox.new(x, y, width, height));
 		}
-	}
-
-	override destroy() {
-		this._cancellable.cancel();
-		super.destroy();
 	}
 }
 
