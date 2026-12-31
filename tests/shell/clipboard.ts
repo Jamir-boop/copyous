@@ -85,6 +85,12 @@ async function testClipboard(extension: CopyousExtension) {
 		}
 	}
 
+	async function expectNewest(name: string, expected: string) {
+		await Scripting.sleep(500);
+		const newest = history().reduce((a, b) => (b.datetime.compare(a.datetime) > 0 ? b : a));
+		if (newest.content !== expected) throw new Error(`${name}: the newest entry is ${newest.content}`);
+	}
+
 	// The database is ready when a copy is saved
 	settings.set_boolean('incognito', false);
 	let attempts = 0;
@@ -111,6 +117,54 @@ async function testClipboard(extension: CopyousExtension) {
 	copy(expected[0]!);
 	await expectSaved('Duplicate copy', start, expected);
 
+	// Texts that differ only after a character of more than one byte
+	start = emitted.length;
+	expected = [shortText('canción 1'), shortText('canción 2')];
+	copy(expected[0]!);
+	await expectSaved('First non-ASCII copy', start, expected.slice(0, 1));
+	copy(expected[1]!);
+	await expectSaved('Non-ASCII copies', start, expected);
+
+	// Copies of which the content is read late, with a fixed delay for each copy
+	const getContent = manager['getContent'].bind(manager);
+	let delays: number[] = [];
+	manager['getContent'] = async (...args: unknown[]) => {
+		const delay = delays.shift() ?? 0;
+		const content: unknown = await getContent(...args);
+		await Scripting.sleep(delay);
+		return content;
+	};
+
+	start = emitted.length;
+	expected = [shortText('late 1'), shortText('late 2')];
+	delays = [200, 0];
+	expected.forEach(copy);
+	await expectSaved('Late read of the older copy', start, expected);
+
+	const { datetime } = history().at(-1)!;
+	copy(expected[1]!);
+	await Scripting.sleep(500);
+	if (history().at(-1)!.datetime.compare(datetime) !== 0) {
+		throw new Error('Duplicate after a late read: the copy was saved again');
+	}
+
+	copy(expected[0]!);
+	await expectNewest('Copy after a late read', expected[0]!);
+
+	manager['getContent'] = getContent;
+
+	// An insert that never finishes
+	const insert = tracker.insert.bind(tracker);
+	start = emitted.length;
+	expected = [shortText('after stuck insert')];
+	const stuckText = shortText('stuck insert');
+	tracker.insert = (type: unknown, content: string, metadata: unknown) =>
+		content === stuckText ? new Promise(() => {}) : insert(type, content, metadata);
+	copy(stuckText);
+	copy(expected[0]!);
+	await expectSaved('Copy after a stuck insert', start, expected);
+	tracker.insert = insert;
+
 	// Incognito turned on after a copy
 	start = emitted.length;
 	expected = [longCode('before incognito')];
@@ -125,6 +179,20 @@ async function testClipboard(extension: CopyousExtension) {
 	settings.set_boolean('incognito', false);
 	copy(expected[0]!);
 	await expectSaved('Copy in incognito', start, expected);
+
+	// The same content offered again after incognito, with a failed read in between
+	start = emitted.length;
+	const secret = shortText('secret');
+	settings.set_boolean('incognito', true);
+	copy(secret);
+	await Scripting.sleep(200);
+	manager['getContent'] = () => Promise.reject(new Error('Failed read, expected by the test'));
+	copy(shortText('failed read'));
+	manager['getContent'] = getContent;
+	await Scripting.sleep(200);
+	settings.set_boolean('incognito', false);
+	copy(secret);
+	await expectSaved('Incognito content offered again', start, []);
 
 	// Destroy, last because the extension no longer has a clipboard manager afterwards
 	start = emitted.length;

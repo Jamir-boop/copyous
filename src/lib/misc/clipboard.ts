@@ -47,12 +47,12 @@ type ClipboardContent =
 function contentChecksum(content: ClipboardContent): string | null {
 	switch (content.type) {
 		case ContentType.Text:
-			return GLib.compute_checksum_for_string(GLib.ChecksumType.MD5, content.text, content.text.length);
+			return GLib.compute_checksum_for_string(GLib.ChecksumType.MD5, content.text, -1);
 		case ContentType.Image:
 			return content.checksum;
 		case ContentType.File: {
 			const s = content.paths.map((f) => decodeURI(f).substring('file://'.length)).join('\n');
-			return GLib.compute_checksum_for_string(GLib.ChecksumType.MD5, s, s.length);
+			return GLib.compute_checksum_for_string(GLib.ChecksumType.MD5, s, -1);
 		}
 	}
 }
@@ -100,6 +100,10 @@ export class ClipboardManager extends GObject.Object {
 
 	private prevClipboard: [ContentType, string] | null = null;
 
+	/** Serial number of the last copy, since the content of a newer copy can be read before that of an older copy. */
+	private copySerial: number = 0;
+	private prevSerial: number = 0;
+
 	/** Saves the copied items one after the other. */
 	private saveQueue: Promise<void> = Promise.resolve();
 	private waitId: number = -1;
@@ -142,6 +146,7 @@ export class ClipboardManager extends GObject.Object {
 		const checksum = contentChecksum(content);
 		if (!checksum) return;
 		this.prevClipboard = [content.type, checksum];
+		this.prevSerial = ++this.copySerial;
 
 		// Text
 		if (content.type === ContentType.Text) {
@@ -295,7 +300,7 @@ export class ClipboardManager extends GObject.Object {
 			// Content that should not be saved is still read to set the previous clipboard item.
 			// This ensures that content copied in incognito mode is not saved to history
 			// after copying an item after exiting incognito mode.
-			const content = this.readContent(selectionSource, mimeTypes);
+			const content = this.readContent(selectionSource, mimeTypes, ++this.copySerial);
 			if (shouldSave) this.enqueue(content);
 		} catch (e) {
 			this.ext.logger.error(e);
@@ -309,10 +314,15 @@ export class ClipboardManager extends GObject.Object {
 	private async readContent(
 		selectionSource: Meta.SelectionSource,
 		mimeTypes: readonly string[],
+		serial: number,
 	): Promise<ClipboardContent | null> {
 		try {
 			const content = await this.getContent(selectionSource, mimeTypes);
 			if (!content || this.destroyed) return null;
+
+			// A newer copy already set the previous clipboard item, but this copy must still be saved
+			if (serial < this.prevSerial) return content;
+			this.prevSerial = serial;
 
 			const checksum = contentChecksum(content);
 			if (!checksum) return null;
@@ -367,10 +377,16 @@ export class ClipboardManager extends GObject.Object {
 			if (!res || this.destroyed) return;
 
 			const [type, text, metadata] = res;
-			const entry = await this.tracker.insert(type, text, metadata);
-			if (entry && !this.destroyed) {
-				this.emit('clipboard', entry);
-			}
+
+			// Not awaited, since an insert that never finishes would block all later copies
+			this.tracker
+				.insert(type, text, metadata)
+				.then((entry) => {
+					if (entry && !this.destroyed) this.emit('clipboard', entry);
+				})
+				.catch((e) => {
+					if (!this.destroyed) this.ext.logger.error(e);
+				});
 		} catch (e) {
 			if (!this.destroyed) this.ext.logger.error(e);
 		}
