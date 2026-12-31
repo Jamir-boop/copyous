@@ -153,7 +153,25 @@ export const NamedColors: Record<string, [number, number, number]> = {
 /** Longer than any color, so that a long text is not searched for one */
 const MAX_LENGTH = 200;
 
+type Vector = [number, number, number];
+
+// lab() and lch() are relative to D50, all other color spaces are relative to D65
+// https://www.w3.org/TR/css-color-4/#color-conversion-code
 const D50 = [0.3457 / 0.3585, 1.0, (1.0 - 0.3457 - 0.3585) / 0.3585] as const;
+const D65ToD50: Vector[] = [
+	[1.0479297925449969, 0.022946870601609652, -0.05019226628920524],
+	[0.02962780877005599, 0.9904344267538799, -0.017073799063418826],
+	[-0.009243040646204504, 0.015055191490298152, 0.7518742814281371],
+];
+const D50ToD65: Vector[] = [
+	[0.955473421488075, -0.02309845494876471, 0.06325924320057072],
+	[-0.0283697093338637, 1.0099953980813041, 0.021041441191917323],
+	[0.012314014864481998, -0.020507649298898964, 1.330365926242124],
+];
+
+function multiply(matrix: Vector[], [x, y, z]: Vector): Vector {
+	return matrix.map((row) => row[0] * x + row[1] * y + row[2] * z) as Vector;
+}
 
 // https://developer.mozilla.org/en-US/docs/Web/CSS/color_value
 // https://drafts.csswg.org/css-syntax-3/#number-token-diagram
@@ -365,10 +383,10 @@ export class Color {
 		const hex = match[1]!;
 		if (hex.length === 3 || hex.length === 4) {
 			const rgba = hex.split('').map((c) => Number(`0x${c}${c}`));
-			return new Color(ColorSpace.Hex, rgba[0]!, rgba[1]!, rgba[2]!, rgba[3] ? rgba[3] / 255 : 1);
+			return new Color(ColorSpace.Hex, rgba[0]!, rgba[1]!, rgba[2]!, rgba[3] === undefined ? 1 : rgba[3] / 255);
 		} else if (hex.length === 6 || hex.length === 8) {
 			const rgba = hex.match(/.{2}/g)!.map((c) => Number(`0x${c}`));
-			return new Color(ColorSpace.Hex, rgba[0]!, rgba[1]!, rgba[2]!, rgba[3] ? rgba[3] / 255 : 1);
+			return new Color(ColorSpace.Hex, rgba[0]!, rgba[1]!, rgba[2]!, rgba[3] === undefined ? 1 : rgba[3] / 255);
 		} else {
 			return null;
 		}
@@ -702,7 +720,7 @@ export class Color {
 	private hwbToRgb(): Color {
 		const [h, white, black] = [this.c1, this.c2 / 100, this.c3 / 100];
 		if (white + black >= 1) {
-			const l = white / (white + black);
+			const l = (white / (white + black)) * 255;
 			return new Color(ColorSpace.Rgb, l, l, l, this.alpha);
 		}
 
@@ -769,9 +787,10 @@ export class Color {
 			return c > epsilon ? Math.cbrt(c) : (kappa * c + 16) / 116;
 		}
 
-		const x = channel(this.c1 / D50[0]);
-		const y = channel(this.c2 / D50[1]);
-		const z = channel(this.c3 / D50[2]);
+		const [X, Y, Z] = multiply(D65ToD50, [this.c1, this.c2, this.c3]);
+		const x = channel(X / D50[0]);
+		const y = channel(Y / D50[1]);
+		const z = channel(Z / D50[2]);
 
 		const l = 116 * y - 16;
 		const a = 500 * (x - y);
@@ -797,7 +816,8 @@ export class Color {
 		const y = l > kappa * epsilon ? fy3 : l / kappa;
 		const z = fz3 > epsilon ? fz3 : (116 * fz - 16) / kappa;
 
-		return new Color(ColorSpace.Xyz, x * D50[0], y * D50[1], z * D50[2], this.alpha);
+		const xyz = multiply(D50ToD65, [x * D50[0], y * D50[1], z * D50[2]]);
+		return new Color(ColorSpace.Xyz, ...xyz, this.alpha);
 	}
 
 	private labToLch(): Color {
