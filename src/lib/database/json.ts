@@ -4,7 +4,6 @@ import Gio from 'gi://Gio';
 
 import CopyousExtension from '../../extension.js';
 import { ItemType, Tag } from '../common/constants.js';
-import { ClipboardHistory } from '../common/settings.js';
 import { ClipboardEntry, Metadata } from './database.js';
 import { MemoryDatabase } from './memory.js';
 
@@ -12,6 +11,12 @@ Gio._promisify(Gio.File.prototype, 'load_contents_async');
 Gio._promisify(Gio.File.prototype, 'replace_contents_async');
 
 const DATABASE_VERSION = 2;
+
+/** Wait before writing, so a burst of changes becomes one write */
+const SAVE_DELAY = 1000;
+
+/** Time in µs before serialization yields to the main loop */
+const SLICE = 5000;
 
 interface JsonClipboardEntry {
 	type: string;
@@ -28,11 +33,54 @@ interface JsonDatabaseModel {
 	entries: JsonClipboardEntry[];
 }
 
+/** The loads and writes of each file, so a new instance does not read a file that is still being written */
+const fileJobs = new Map<string, { count: number; tail: Promise<void> }>();
+
+/** Runs the job in this tick when the file is idle, so that disabling writes immediately */
+function enqueue(path: string, job: () => Promise<void>): Promise<void> {
+	const jobs = fileJobs.get(path) ?? { count: 0, tail: Promise.resolve() };
+	fileJobs.set(path, jobs);
+
+	const run = jobs.count++ === 0 ? job() : jobs.tail.then(job);
+	jobs.tail = run
+		.catch(() => {})
+		.then(() => {
+			jobs.count--;
+		});
+	return run;
+}
+
+function idle(): Promise<void> {
+	return new Promise((resolve) => {
+		GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+			resolve();
+			return GLib.SOURCE_REMOVE;
+		});
+	});
+}
+
+function record(entry: ClipboardEntry): JsonClipboardEntry {
+	return {
+		type: entry.type,
+		content: entry.content,
+		pinned: entry.pinned,
+		tag: entry.tag,
+		datetime: entry.datetime.to_utc()!.format_iso8601()!,
+		metadata: entry.metadata,
+		title: entry.title || undefined,
+	};
+}
+
 /**
- * In memory database
+ * JSON database.
+ *
+ * The file has the same shape as before, so an older version of the extension can read it.
  */
 export class JsonDatabase extends MemoryDatabase {
-	private _saveTimeoutId: number = -1;
+	private pending = false;
+	private timer = 0;
+	private loaded = false;
+	private closed = false;
 
 	constructor(
 		private ext: CopyousExtension,
@@ -41,43 +89,64 @@ export class JsonDatabase extends MemoryDatabase {
 		super();
 	}
 
+	private path(): string {
+		return this.file.get_path() ?? this.file.get_uri();
+	}
+
 	public override async init(): Promise<void> {
-		await super.init();
-
-		if (!this.file.query_exists(null)) {
-			return;
-		}
-
-		const [contents] = await this.file.load_contents_async(null);
-		const document = JSON.parse(new TextDecoder().decode(contents)) as JsonDatabaseModel;
-
-		for (const entry of document.entries) {
-			const clipboardEntry = new ClipboardEntry(
-				this._id++,
-				entry.type as ItemType,
-				entry.content,
-				entry.pinned,
-				entry.tag as Tag | null,
-				GLib.DateTime.new_from_iso8601(entry.datetime, GLib.TimeZone.new_utc()),
-				entry.metadata,
-				entry.title,
-			);
-
-			const key = this.entryToKey(clipboardEntry);
-			this._entries.set(key, clipboardEntry);
-			this._keys.set(clipboardEntry.id, key);
-		}
+		// Wait for a write started by the previous instance of this file
+		await enqueue(this.path(), () => this.load());
 	}
 
-	public override async clear(history: ClipboardHistory): Promise<number[]> {
-		const deleted = await super.clear(history);
-		if (deleted.length > 0) this.save();
-		return deleted;
+	private async load(): Promise<void> {
+		if (this.file.query_exists(null)) {
+			const [contents] = await this.file.load_contents_async(null);
+			const document = JSON.parse(new TextDecoder().decode(contents)) as JsonDatabaseModel;
+			let deadline = GLib.get_monotonic_time() + SLICE;
+
+			for (const entry of document.entries) {
+				const clipboardEntry = new ClipboardEntry(
+					this.nextId++,
+					entry.type as ItemType,
+					entry.content,
+					entry.pinned,
+					entry.tag as Tag | null,
+					GLib.DateTime.new_from_iso8601(entry.datetime, GLib.TimeZone.new_utc()),
+					entry.metadata,
+					entry.title,
+				);
+				this.stored.set(clipboardEntry.id, clipboardEntry);
+
+				if (GLib.get_monotonic_time() >= deadline) {
+					// eslint-disable-next-line no-await-in-loop
+					await idle();
+					deadline = GLib.get_monotonic_time() + SLICE;
+				}
+			}
+		}
+
+		this.loaded = true;
 	}
 
-	public override async close(): Promise<void> {
-		if (this._saveTimeoutId >= 0) GLib.source_remove(this._saveTimeoutId);
-		await this.flush();
+	public override close(): Promise<void> {
+		if (this.timer) GLib.source_remove(this.timer);
+		this.timer = 0;
+		this.closed = true;
+		if (!this.loaded) return Promise.resolve();
+
+		// Serialize here, in this tick: the shell can stop as soon as disable() returns
+		return enqueue(this.path(), () => this.writeFinal());
+	}
+
+	/** Writes immediately. clear() uses this, because logout does not wait a second. */
+	public saveNow(): void {
+		if (this.timer) GLib.source_remove(this.timer);
+		this.timer = 0;
+		if (!this.pending) return;
+
+		const entries = [...this.stored.values()];
+		this.pending = false;
+		void enqueue(this.path(), () => this.write(entries, false));
 	}
 
 	public override async insert(
@@ -86,64 +155,72 @@ export class JsonDatabase extends MemoryDatabase {
 		metadata: Metadata | null = null,
 	): Promise<ClipboardEntry | null> {
 		const entry = await super.insert(type, content, metadata);
-		if (entry !== null) this.save();
+		if (entry) this.schedule();
 		return entry;
 	}
 
 	public override async updateProperty(
 		entry: ClipboardEntry,
-		property: Exclude<keyof ClipboardEntry, keyof GObject.Object>,
-	): Promise<number> {
-		const result = await super.updateProperty(entry, property);
-		if (result < 0) this.save();
-		return result;
+		property: Exclude<keyof ClipboardEntry, keyof GObject.Object | 'id'>,
+	): Promise<void> {
+		await super.updateProperty(entry, property);
+		this.schedule();
 	}
 
-	public override async delete(entry: ClipboardEntry): Promise<boolean> {
-		const deleted = await super.delete(entry);
-		if (deleted) this.save();
-		return deleted;
+	public override async delete(ids: number[]): Promise<void> {
+		if (ids.length === 0) return;
+
+		await super.delete(ids);
+		this.schedule();
 	}
 
-	public override async deleteOldest(offset: number, olderThanMinutes: number): Promise<number[]> {
-		const deleted = await super.deleteOldest(offset, olderThanMinutes);
-		if (deleted.length > 0) this.save();
-		return deleted;
-	}
+	private schedule(): void {
+		this.pending = true;
+		if (this.closed || this.timer) return;
 
-	private save(): void {
-		if (this._saveTimeoutId >= 0) GLib.source_remove(this._saveTimeoutId);
-		this._saveTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
-			this.flush().catch(() => {});
-			this._saveTimeoutId = -1;
+		this.timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SAVE_DELAY, () => {
+			this.timer = 0;
+			const entries = [...this.stored.values()];
+			this.pending = false;
+			void enqueue(this.path(), () => this.write(entries, true)).then(() => {
+				if (this.pending) this.schedule();
+			});
 			return GLib.SOURCE_REMOVE;
 		});
 	}
 
-	private async flush(): Promise<void> {
+	private async writeFinal(): Promise<void> {
+		while (this.pending) {
+			const entries = [...this.stored.values()];
+			this.pending = false;
+			// eslint-disable-next-line no-await-in-loop
+			await this.write(entries, false);
+		}
+	}
+
+	private async write(entries: ClipboardEntry[], yieldDuring: boolean): Promise<void> {
 		try {
-			const database: JsonDatabaseModel = {
-				version: DATABASE_VERSION,
-				entries: Array.from(this._entries.values(), (entry): JsonClipboardEntry => ({
-					type: entry.type,
-					content: entry.content,
-					pinned: entry.pinned,
-					tag: entry.tag,
-					datetime: entry.datetime.to_utc()!.format_iso8601()!,
-					metadata: entry.metadata,
-					title: entry.title || undefined,
-				})),
-			};
+			const pieces = ['{"version":', String(DATABASE_VERSION), ',"entries":['];
+			let deadline = GLib.get_monotonic_time() + SLICE;
+			for (const [index, entry] of entries.entries()) {
+				if (index > 0) pieces.push(',');
+				pieces.push(JSON.stringify(record(entry)));
+
+				if (yieldDuring && GLib.get_monotonic_time() >= deadline) {
+					// eslint-disable-next-line no-await-in-loop
+					await idle();
+					deadline = GLib.get_monotonic_time() + SLICE;
+				}
+			}
+			pieces.push(']}');
 
 			const dir = this.file.get_parent();
-			if (dir && !dir.query_exists(null)) {
-				dir.make_directory_with_parents(null);
-			}
+			if (dir && !dir.query_exists(null)) dir.make_directory_with_parents(null);
 
-			const bytes = new TextEncoder().encode(JSON.stringify(database));
+			const bytes = new TextEncoder().encode(pieces.join(''));
 			await this.file.replace_contents_async(bytes, null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, null);
 		} catch (error) {
-			this.ext.logger.error('Failed to save JSON database', error);
+			this.ext.logger?.error('Failed to save JSON database', error);
 		}
 	}
 }

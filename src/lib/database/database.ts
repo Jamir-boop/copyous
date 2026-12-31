@@ -4,7 +4,6 @@ import GObject from 'gi://GObject';
 import { ItemType, Tag } from '../common/constants.js';
 import { int32ParamSpec, registerClass } from '../common/gjs.js';
 import type { SignalMethods } from '../common/gjs.js';
-import { ClipboardHistory } from '../common/settings.js';
 
 /**
  * Metadata.
@@ -122,12 +121,6 @@ export interface Database {
 	init(): Promise<void>;
 
 	/**
-	 * Clears the database.
-	 * @param history Which items to keep.
-	 */
-	clear(history: ClipboardHistory): Promise<number[]>;
-
-	/**
 	 * Close the connection to the database.
 	 */
 	close(): Promise<void>;
@@ -136,13 +129,6 @@ export interface Database {
 	 * Gets the entries of the database.
 	 */
 	entries(): Promise<ClipboardEntry[]>;
-
-	/**
-	 * Select a conflicting entry by its type and content.
-	 * @param entry The entry to search its conflict for.
-	 * @returns The id of the conflicting entry or null if no conflict was found.
-	 */
-	selectConflict(entry: ClipboardEntry | { type: ItemType; content: string }): Promise<number | null>;
 
 	/**
 	 * Inserts an entry into the database.
@@ -154,28 +140,18 @@ export interface Database {
 	insert(type: ItemType, content: string, metadata: Metadata | null): Promise<ClipboardEntry | null>;
 
 	/**
-	 * Updates a property of an inserted database entry.
+	 * Stores a property that was changed on an entry.
 	 * @param entry The entry to update the property of.
 	 * @param property The property of the entry to update.
-	 * @returns -1 if the property was updated, the id of a conflicting entry otherwise.
 	 */
 	updateProperty<K extends Exclude<keyof ClipboardEntry, keyof GObject.Object | 'id'>>(
 		entry: ClipboardEntry,
 		property: K,
-	): Promise<number>;
+	): Promise<void>;
 
 	/**
-	 * Delete an entry from the database.
-	 * @param entry The entry to delete.
-	 * @returns true if the entry was deleted, false otherwise.
+	 * Deletes entries from the database.
+	 * @param ids The ids to delete.
 	 */
-	delete(entry: ClipboardEntry): Promise<boolean>;
-
-	/**
-	 * Delete the oldest entries of the database.
-	 * @param offset The number of entries to keep.
-	 * @param olderThanMinutes Items older than this value will be deleted.
-	 * @returns The ids of entries that were deleted.
-	 */
-	deleteOldest(offset: number, olderThanMinutes: number): Promise<number[]>;
+	delete(ids: number[]): Promise<void>;
 }
