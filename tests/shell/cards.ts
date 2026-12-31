@@ -5,13 +5,17 @@ import Gio from 'gi://Gio';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
+import type { HLJSApi } from 'highlight.js';
+
 import type CopyousExtension from '../../src/extension.js';
 import type { ClipboardEntry, Metadata } from '../../src/lib/database/database.js';
+import type { CodeLabel } from '../../src/lib/ui/components/codeLabel.js';
 import type { TextInfo } from '../../src/lib/ui/components/contentInfo.js';
 import type { EditDialog } from '../../src/lib/ui/components/editDialog.js';
 import type * as LabelModule from '../../src/lib/ui/components/label.js';
 import type { ClipboardItem } from '../../src/lib/ui/items/clipboardItem.js';
 import type { CodeItem } from '../../src/lib/ui/items/codeItem.js';
+import type { FileItem } from '../../src/lib/ui/items/fileItem.js';
 import type { TextItem } from '../../src/lib/ui/items/textItem.js';
 import { waitForExtensionState } from './performance.js';
 
@@ -33,6 +37,13 @@ function measure(name: string, callback: () => void) {
 	const time = (GLib.get_monotonic_time() - start) / 1000;
 	log(`${name} took ${time.toFixed(1)} ms`);
 	assert(time < 250, `${name} took ${time.toFixed(0)} ms`);
+}
+
+/** @returns The uri of the new file */
+function writeFile(name: string, content: string | Uint8Array): string {
+	const path = GLib.build_filenamev([GLib.get_user_cache_dir(), name]);
+	GLib.file_set_contents(path, content);
+	return GLib.filename_to_uri(path, null);
 }
 
 async function waitFor(condition: () => boolean, message: string) {
@@ -171,9 +182,81 @@ async function testCards(extension: CopyousExtension) {
 		}
 	}
 
+	async function testLanguageDetection() {
+		const hljs = extension.hljs;
+		const steps: string[] = [];
+		let onStep: (() => void) | undefined;
+		extension.hljs = {
+			listLanguages: () => ['javascript', ...Array.from({ length: 19 }, (_, i) => `language-${i}`)],
+			autoDetection: () => true,
+			getLanguage: (name: string) =>
+				name === 'javascript' || name.startsWith('language-') ? { name } : undefined,
+			highlightAuto: () => assert(false, 'The language is detected in one block'),
+			highlight: (code: string, { language, ignoreIllegals }: { language: string; ignoreIllegals?: boolean }) => {
+				if (ignoreIllegals === false) {
+					steps.push(code);
+					onStep?.();
+				}
+				return { language, value: `(${language})${code}`, relevance: language === 'javascript' ? 10 : 0 };
+			},
+		} as unknown as HLJSApi;
+
+		try {
+			// The stored language is kept when it is not installed
+			for (const language of [{ id: 'nix', name: 'Nix' }, null]) {
+				const entry = createEntry('Code', 'a < b', { language });
+				const card = addCard<CodeItem>(entry);
+				card.warm();
+				const label = card['_code'];
+				assertEqual(label['_highlighted'], 'a &lt; b', 'Code with an unknown language');
+				await Scripting.sleep(200);
+				assertEqual(label['_highlighted'], 'a &lt; b', 'Code with an unknown language after some time');
+				assertEqual(entry.metadata, { language }, 'Stored language');
+			}
+			assertEqual(steps.length, 0, 'Detection steps for code cards');
+
+			const file = writeFile('example.conf', 'a < b\n'.repeat(500));
+			const card = addCard<FileItem>(createEntry('File', file));
+			let first: string | undefined;
+			onStep = () => (first ??= (card['_filePreview']!.first_child as CodeLabel)['_highlighted']);
+			await waitFor(() => steps.length > 0, 'the detection did not start');
+			onStep = undefined;
+			assertEqual(first?.split('\n')[0], 'a &lt; b', 'File preview before the detection');
+
+			const label = card['_filePreview']!.first_child as CodeLabel;
+			await waitFor(() => label['_highlighted'].startsWith('(javascript)'), 'the language was not detected');
+			label.tabWidth = 7;
+			await Scripting.sleep(200);
+			assertEqual(steps.length, 20, 'Detection steps for a file');
+			assert(
+				steps.every((code) => code.length === 2000),
+				`The language is detected with ${steps[0]!.length} characters`,
+			);
+
+			// A deleted card stops the detection
+			const deletedCard = addCard<FileItem>(createEntry('File', file));
+			let stepCount = 0;
+			onStep = () => {
+				onStep = undefined;
+				GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+					deletedCard.entry.emit('delete');
+					stepCount = steps.length;
+					return GLib.SOURCE_REMOVE;
+				});
+			};
+			await waitFor(() => stepCount > 0, 'the detection of the second file did not start');
+			await Scripting.sleep(200);
+			assertEqual(steps.length, stepCount, 'Detection steps after deleting the card');
+			assert(stepCount < 40, 'The card was deleted after the detection');
+		} finally {
+			extension.hljs = hljs;
+		}
+	}
+
 	await testEditDialog();
 	await testLongTexts();
 	testTextInfo();
+	await testLanguageDetection();
 }
 
 export async function run() {

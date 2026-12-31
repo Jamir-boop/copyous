@@ -4,10 +4,13 @@ import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
+import type { HLJSApi } from 'highlight.js';
+
 import type CopyousExtension from '../../../extension.js';
 import { registerClass } from '../../common/gjs.js';
 import { CustomColorScheme } from '../../common/settings.js';
 import { Language } from '../../database/database.js';
+import { detectLanguage } from '../../misc/languageDetection.js';
 import { MIN_LINE_HEIGHT, NORMALIZE_MARGIN, cut, getPreviewLength, normalizeIndentation, trim } from './label.js';
 
 // https://gitlab.gnome.org/GNOME/gtksourceview/-/blob/master/data/styles/Adwaita-dark.xml
@@ -202,6 +205,9 @@ const Light = {
 /** Number of characters at the end of a line that are kept when the line is cut */
 const LINE_END_LENGTH = 8;
 
+/** Number of characters that are used to detect the language */
+const DETECTION_LENGTH = 2000;
+
 export interface CodeLabelConstructorProps {
 	code: string;
 	language: Language | null;
@@ -267,9 +273,15 @@ export class CodeLabel extends St.Label {
 
 	private _highlighted: string = '';
 
+	private _detectionSourceId: number = 0;
+
+	/**
+	 * @param _shouldDetect Whether to detect the language if it is unknown
+	 */
 	public constructor(
 		private ext: CopyousExtension,
 		props: Partial<St.Label.ConstructorProps & CodeLabelConstructorProps>,
+		private _shouldDetect: boolean = false,
 	) {
 		super({ ...props, min_height: 0, clip_to_allocation: true });
 		this.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
@@ -290,6 +302,10 @@ export class CodeLabel extends St.Label {
 
 		// Update text after hljs is loaded
 		this.ext.connectHljsInit(this.updateText.bind(this), this);
+
+		this.connect('destroy', () => {
+			if (this._detectionSourceId) GLib.source_remove(this._detectionSourceId);
+		});
 
 		this.updateText();
 	}
@@ -386,35 +402,35 @@ export class CodeLabel extends St.Label {
 		if (this._code == null) return;
 
 		// Trim indentation before highlighting to prevent empty lines
-		let text = normalizeIndentation(this.cutToPreview(trim(this._code), NORMALIZE_MARGIN), this.tabWidth);
-		let language: string | undefined;
-		if (this.syntaxHighlighting && this.ext.hljs != null) {
-			language =
-				this.language && this.ext.hljs.getLanguage(this.language.id) != null ? this.language.id : undefined;
+		const code = normalizeIndentation(this.cutToPreview(trim(this._code), NORMALIZE_MARGIN), this.tabWidth);
+		const preview = this.cutToPreview(code);
 
-			// Detect the language and store it
-			if (!language) {
-				language = this.ext.hljs.highlightAuto(text).language;
-				if (language) {
-					const id = language;
-					const name = this.ext.hljs.getLanguage(id)?.name ?? id;
-
-					this._language = { id, name: id.length < name.length - 3 ? id.charAt(0) + id.slice(1) : name };
-					this.notify('language');
-				}
-			}
-		}
-
-		const preview = this.cutToPreview(text);
-		if (language) {
-			const result = this.ext.hljs!.highlight(preview, { language });
-			text = applyTheme(this.ext.themeManager?.colorScheme, result.value);
+		const hljs = this.syntaxHighlighting ? this.ext.hljs : null;
+		if (hljs && this.language && hljs.getLanguage(this.language.id)) {
+			const result = hljs.highlight(preview, { language: this.language.id });
+			this._highlighted = applyTheme(this.ext.themeManager?.colorScheme, result.value);
 		} else {
-			text = GLib.markup_escape_text(preview, -1);
+			this._highlighted = GLib.markup_escape_text(preview, -1);
+			if (hljs && this._shouldDetect) this.detectLanguage(hljs).catch((e) => this.ext.logger?.error(e));
 		}
 
-		this._highlighted = text;
 		this.updateLabel();
+	}
+
+	/** Detects the language once, in steps that do not block the main loop */
+	private async detectLanguage(hljs: HLJSApi) {
+		this._shouldDetect = false;
+
+		const waitForIdle = () =>
+			new Promise<boolean>((resolve) => {
+				this._detectionSourceId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+					this._detectionSourceId = 0;
+					resolve(true);
+					return GLib.SOURCE_REMOVE;
+				});
+			});
+		const result = await detectLanguage(hljs, this._code.slice(0, DETECTION_LENGTH), waitForIdle);
+		if (result?.language) this.language = { id: result.language, name: result.language };
 	}
 
 	private updateLabel() {

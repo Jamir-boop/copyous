@@ -297,7 +297,7 @@ export class TextPreview extends ContentPreview {
 
 		const props: Partial<CodeLabelConstructorProps> = { code: text };
 		if (language) props.language = { id: language, name: language };
-		const label = new CodeLabel(ext, props);
+		const label = new CodeLabel(ext, props, true);
 		this.add_child(label);
 
 		this.bind_property('syntax-highlighting', label, 'syntax-highlighting', GObject.BindingFlags.DEFAULT);
