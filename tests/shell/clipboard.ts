@@ -1,3 +1,4 @@
+import type Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
@@ -9,6 +10,7 @@ import type { HLJSApi } from 'highlight.js';
 
 import type CopyousExtension from '../../src/extension.js';
 import type { ClipboardEntry } from '../../src/lib/database/database.js';
+import type { ClipboardItem } from '../../src/lib/ui/items/clipboardItem.js';
 import { UUID, waitForExtensionState } from './performance.js';
 
 export const METRICS = {};
@@ -299,12 +301,33 @@ async function testRestart(extension: CopyousExtension) {
 	settings.set_boolean('incognito', false);
 	closeApp(source);
 	await expectNotSaved('closed before the first read', secret);
+
+	// An entry that expires while the extension is disabled
+	settings.set_int('history-time', 0);
+	const expired = history()[0]!;
+	expired.datetime = GLib.DateTime.new_now_utc().add_days(-30)!;
+	await Scripting.sleep(50);
+	await disable();
+	settings.set_int('history-time', 60);
+
+	// The history is written while the extension is disabled
+	await Scripting.sleep(300);
+	await enable();
+	const dialog = extension.clipboardDialog!;
+	const cards = () =>
+		dialog['_scrollView']['_scrollContainer'].get_children().filter((child: Clutter.Actor) => 'entry' in child);
+	await waitFor(() => cards().length > 0 && dialog['_pendingEntries'].size === 0, 'the cards were not created');
+	if (count(expired.content) > 0) throw new Error('Expired entry: the entry was not deleted');
+	if (cards().some((card: ClipboardItem) => card.entry.content === expired.content)) {
+		throw new Error('Expired entry: the deleted entry has a card');
+	}
 }
 
 export async function run() {
 	const extension = await waitForExtensionState();
 	const settings = extension.settings;
 	const incognito = settings.get_boolean('incognito');
+	const historyTime = settings.get_int('history-time');
 	const hljs = extension.hljs;
 
 	try {
@@ -315,5 +338,6 @@ export async function run() {
 		onDetectionStep = undefined;
 		extension.hljs = hljs;
 		settings.set_boolean('incognito', incognito);
+		settings.set_int('history-time', historyTime);
 	}
 }

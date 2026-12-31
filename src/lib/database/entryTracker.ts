@@ -93,7 +93,7 @@ export class ClipboardEntryTracker {
 		// Delete oldest entries
 		await this.deleteOldest();
 
-		return entries;
+		return entries.filter((entry) => this._entries.has(entry.id));
 	}
 
 	private getFile(): Gio.File {
