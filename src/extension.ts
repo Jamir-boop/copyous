@@ -136,7 +136,7 @@ export default class CopyousExtension extends Extension {
 		// Database
 		this.entryTracker = new ClipboardEntryTracker(this);
 		this.initEntryTracker().catch(error);
-		this.initHistoryTimeout().catch(error);
+		this.initHistoryTimeout();
 
 		this.settings.connectObject(
 			'changed::database-location',
@@ -279,13 +279,14 @@ export default class CopyousExtension extends Extension {
 		if (load === this.historyLoadCount) this.clipboardDialog?.addEntries(entries);
 	}
 
-	private async initHistoryTimeout() {
+	private initHistoryTimeout() {
 		if (this.historyTimeoutId >= 0) GLib.source_remove(this.historyTimeoutId);
+		this.historyTimeoutId = -1;
 
 		const historyTime = this.settings?.get_int('history-time');
 		if (historyTime === undefined || historyTime === 0) return;
 
-		await this.entryTracker?.deleteOldest();
+		// Does not delete entries immediately, since the settings window writes every step between the old and the new time
 		this.historyTimeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 60, () => {
 			// Do not update the history if the dialog is open
 			this.updateHistory = this.clipboardDialog?.opened ?? false;

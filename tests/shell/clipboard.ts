@@ -326,6 +326,36 @@ async function testRestart(extension: CopyousExtension) {
 	if (cards().some((card: ClipboardItem) => card.entry.content === expired.content)) {
 		throw new Error('Expired entry: the deleted entry has a card');
 	}
+
+	// The settings window writes every step between the old and the new time
+	const glib = GLib as unknown as Record<string, (...args: unknown[]) => number>;
+	const addTimeout = glib['timeout_add_seconds']!;
+	const timers: number[] = [];
+	const countTimers = () => timers.filter((id) => GLib.MainContext.default().find_source_by_id(id)).length;
+	try {
+		glib['timeout_add_seconds'] = (...args) => {
+			const id = addTimeout(...args);
+			if (args[1] === 60) timers.push(id);
+			return id;
+		};
+
+		settings.set_int('history-time', 0);
+		const halfHourOld = history()[0]!;
+		halfHourOld.datetime = GLib.DateTime.new_now_utc().add_minutes(-30)!;
+		settings.set_int('history-time', 5);
+		settings.set_int('history-time', 60);
+		await Scripting.sleep(200);
+		if (countTimers() !== 1) throw new Error(`History time: ${countTimers()} timers are running instead of 1`);
+		if (count(halfHourOld.content) === 0) throw new Error('History time: a step deleted an entry');
+
+		settings.set_int('history-time', 120);
+		await disable();
+		await Scripting.sleep(200);
+		if (countTimers() > 0) throw new Error(`History time: ${countTimers()} timers are running after disabling`);
+	} finally {
+		glib['timeout_add_seconds'] = addTimeout;
+	}
+	await enable();
 }
 
 export async function run() {
