@@ -1,5 +1,6 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
+import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
 import St from 'gi://St';
 
@@ -441,9 +442,27 @@ async function testCards(extension: CopyousExtension) {
 		settings.reset('file-preview-visibility');
 	}
 
+	async function testImageSizes() {
+		const pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, false, 8, 2000, 1000)!;
+		pixbuf.fill(0x336699ff);
+		const path = GLib.build_filenamev([GLib.get_user_cache_dir(), 'wide.jpg']);
+		pixbuf.savev(path, 'jpeg', [], []);
+
+		const preview = addCard<ImageItem>(createEntry('Image', `file://${path}`))['_imagePreview'];
+		const getStyle = () => (preview.get_first_child() as St.Widget | null)?.style ?? '';
+		assert(!getStyle().includes('wide.jpg'), 'The full image is loaded before its size is known');
+		await waitFor(() => getStyle() !== '', 'the preview was not created');
+		assert(getStyle().includes('/previews/'), `The full image is loaded: ${getStyle()}`);
+
+		// A file without a local path
+		const remote = addCard<ImageItem>(createEntry('Image', 'resource:///org/gnome/shell/ui/main.js'));
+		assert(remote['_imagePreview'].has_style_class_name('missing-image'), 'The remote image is not missing');
+	}
+
 	await testFiles();
 	await testFileCards();
 	await testFileVisibility();
+	await testImageSizes();
 }
 
 export async function run() {

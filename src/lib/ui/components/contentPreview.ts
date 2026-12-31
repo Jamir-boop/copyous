@@ -51,11 +51,36 @@ export class ContentPreview extends St.BoxLayout {
  */
 const PREVIEW_MAX_HEIGHT = 4096;
 
+/** Reads the image size without blocking the main loop */
+function readImageSize(
+	image: Gio.File,
+	cancellable: Gio.Cancellable | null,
+	callback: (size: [number, number] | null) => void,
+) {
+	// A remote file can have no path
+	const path = image.get_path();
+	if (path === null) {
+		callback(null);
+		return;
+	}
+
+	GdkPixbuf.Pixbuf.get_file_info_async(path, cancellable, (_source, result) => {
+		let size: [number, number] | null = null;
+		try {
+			const [format, width, height] = GdkPixbuf.Pixbuf.get_file_info_finish(result);
+			if (format !== null && width > 0 && height > 0) size = [width, height];
+		} catch {
+			// The size is unknown
+		}
+		callback(size);
+	});
+}
+
 /**
- * Gets the size of an image. PNG sizes are read from the header directly, since GdkPixbuf.get_file_info can go
- * through a sandboxed glycin loader, which takes 100-150ms for a large screenshot.
+ * Gets the size of a PNG from its header. GdkPixbuf.get_file_info can go through a sandboxed glycin loader, which
+ * takes 100-150ms for a large screenshot, so every other format is left to {@link readImageSize}.
  * @param image The image
- * @returns The width and height of the image
+ * @returns The width and height, or [0, 0] when the format is not a PNG
  */
 function getImageSize(image: Gio.File): [number, number] {
 	try {
@@ -75,9 +100,7 @@ function getImageSize(image: Gio.File): [number, number] {
 		// Fall back to GdkPixbuf
 	}
 
-	const [format, width, height] = GdkPixbuf.Pixbuf.get_file_info(image.get_path()!);
-	if (format === null) throw new Error('Unknown image format');
-	return [width, height];
+	return [0, 0];
 }
 
 /**
@@ -159,8 +182,8 @@ async function createPreviewFile(image: Gio.File, preview: Gio.File, cancellable
 })
 export class ImagePreview extends ContentPreview {
 	private _backgroundSize: BackgroundSize = BackgroundSize.Cover;
-	private readonly _ratio: number | null;
-	private readonly _effect?: Clutter.BrightnessContrastEffect;
+	private _ratio: number | null = null;
+	private _effect?: Clutter.BrightnessContrastEffect;
 	private readonly _cancellable: Gio.Cancellable = new Gio.Cancellable();
 
 	constructor(ext: CopyousExtension, image: Gio.File) {
@@ -171,44 +194,63 @@ export class ImagePreview extends ContentPreview {
 		// The destroy method is not called when a parent is destroyed
 		this.connect('destroy', () => this._cancellable.cancel());
 
-		if (image.query_exists(null)) {
+		const show = (size: [number, number] | null) => {
+			if (this._cancellable.is_cancelled()) return;
+
 			try {
-				const [width, height] = getImageSize(image);
-				this._ratio = height / width;
-
-				const [previewFile, exists] = getPreviewFile(ext, image, width, height);
-				const imageBox = new St.Widget({
-					style_class: 'image-box',
-					x_align: Clutter.ActorAlign.FILL,
-					y_align: Clutter.ActorAlign.FILL,
-					x_expand: true,
-					y_expand: true,
-				});
-
-				const style = `background-image: url("${previewFile.get_uri()}");`;
-				if (exists) {
-					imageBox.style = style;
-				} else {
-					createPreviewFile(image, previewFile, this._cancellable)
-						.then(() => {
-							if (!this._cancellable.is_cancelled()) {
-								imageBox.style = style;
-							}
-						})
-						.catch((error: unknown) => {
-							if (!this._cancellable.is_cancelled()) ext.logger.error(error);
-						});
+				if (size) {
+					this.showImage(ext, image, ...size);
+					return;
 				}
-				this.add_child(imageBox);
-
-				this._effect = new Clutter.BrightnessContrastEffect();
-				imageBox.add_effect(this._effect);
-				return;
 			} catch {
 				// Ignore
 			}
+			this.showMissing(ext);
+		};
+
+		if (!image.query_exists(null)) {
+			show(null);
+			return;
 		}
 
+		const size = getImageSize(image);
+		if (size[0] > 0) show(size);
+		else readImageSize(image, this._cancellable, show);
+	}
+
+	/** Shows the original image, or a downscaled copy when the original is too large */
+	private showImage(ext: CopyousExtension, image: Gio.File, width: number, height: number) {
+		this._ratio = height / width;
+
+		const [previewFile, exists] = getPreviewFile(ext, image, width, height);
+		const imageBox = new St.Widget({
+			style_class: 'image-box',
+			x_align: Clutter.ActorAlign.FILL,
+			y_align: Clutter.ActorAlign.FILL,
+			x_expand: true,
+			y_expand: true,
+		});
+
+		const style = `background-image: url("${previewFile.get_uri()}");`;
+		if (exists) {
+			imageBox.style = style;
+		} else {
+			createPreviewFile(image, previewFile, this._cancellable)
+				.then(() => {
+					if (!this._cancellable.is_cancelled()) imageBox.style = style;
+				})
+				.catch((error: unknown) => {
+					if (!this._cancellable.is_cancelled()) ext.logger.error(error);
+				});
+		}
+		this.add_child(imageBox);
+
+		this._effect = new Clutter.BrightnessContrastEffect();
+		imageBox.add_effect(this._effect);
+		this.queue_relayout();
+	}
+
+	private showMissing(ext: CopyousExtension) {
 		this._ratio = null;
 		this.add_style_class_name('missing-image');
 		this.add_child(
@@ -328,11 +370,7 @@ async function createTextPreview(
 	}
 }
 
-/**
- * Gets the thumbnail for a file
- * @param file The file to get the thumbnail for
- * @returns The thumbnail or null if no thumbnail was found
- */
+/** Everything one file query can tell the card */
 export interface FileDetails {
 	fileType: FileType;
 	contentType: string | null;
@@ -388,13 +426,10 @@ export async function queryFileDetails(file: Gio.File, cancellable: Gio.Cancella
 
 		const details: FileDetails = { fileType, contentType, thumbnail, size: info.get_size() };
 		if (fileType === FileType.Image) {
-			try {
-				const [width, height] = getImageSize(file);
-				details.width = width;
-				details.height = height;
-			} catch {
-				// The size stays unknown
-			}
+			const size = await new Promise<[number, number] | null>((resolve) => {
+				readImageSize(file, cancellable, resolve);
+			});
+			if (size) [details.width, details.height] = size;
 		}
 		return details;
 	} catch {
@@ -402,6 +437,15 @@ export async function queryFileDetails(file: Gio.File, cancellable: Gio.Cancella
 	}
 }
 
+/**
+ * Try to create a file preview for a file type
+ * @param ext The extension
+ * @param file The file to create a preview for
+ * @param fileType The type of the file
+ * @param thumbnail The thumbnail of the file if it exists
+ * @param cancellable The cancellable
+ * @returns The preview, or null when it is not allowed or could not be created
+ */
 export async function tryCreateFilePreview(
 	ext: CopyousExtension,
 	file: Gio.File,
