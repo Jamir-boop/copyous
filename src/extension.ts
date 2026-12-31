@@ -156,7 +156,7 @@ export default class CopyousExtension extends Extension {
 				this.clipboardDialog?.addEntry(entry);
 				this.indicator?.showEntry(entry);
 				this.indicator?.animate();
-				this.notificationManager?.notification(entry);
+				this.notificationManager?.notification(entry).catch(error);
 				this.soundManager?.playSound();
 			},
 			'text',
@@ -170,7 +170,7 @@ export default class CopyousExtension extends Extension {
 			(_: unknown, image: Uint8Array, width: number, height: number) => {
 				this.indicator?.showImageBytes(image);
 				this.indicator?.animate();
-				this.notificationManager?.imageNotification(image, width, height);
+				this.notificationManager?.imageNotification(image, width, height).catch(error);
 				this.soundManager?.playSound();
 			},
 			this,
