@@ -66,13 +66,11 @@ export class FitConstraint extends Clutter.Constraint {
 
 @registerClass({
 	Properties: {
-		'expansion': GObject.ParamSpec.double('expansion', null, null, GObject.ParamFlags.READWRITE, 0, 1, 1),
-		'enable-collapse': GObject.ParamSpec.boolean('enable-collapse', null, null, GObject.ParamFlags.READWRITE, true),
+		expansion: GObject.ParamSpec.double('expansion', null, null, GObject.ParamFlags.READWRITE, 0, 1, 1),
 	},
 })
 export class CollapsibleHeaderLayout extends Clutter.BinLayout {
 	private _expansion: number = 1;
-	private _enableCollapse: boolean = true;
 
 	get expansion() {
 		return this._expansion;
@@ -86,17 +84,6 @@ export class CollapsibleHeaderLayout extends Clutter.BinLayout {
 		this.layout_changed();
 	}
 
-	get enableCollapse() {
-		return this._enableCollapse;
-	}
-
-	set enableCollapse(value: boolean) {
-		if (this._enableCollapse === value) return;
-		this._enableCollapse = value;
-		this.notify('enable-collapse');
-		this.layout_changed();
-	}
-
 	override vfunc_get_preferred_height(container: Clutter.Actor, for_width: number): [number, number] {
 		let [min, nat] = [0, 0];
 
@@ -104,10 +91,8 @@ export class CollapsibleHeaderLayout extends Clutter.BinLayout {
 		if (child) {
 			[min, nat] = child.get_preferred_height(for_width);
 
-			if (this._enableCollapse) {
-				min *= this._expansion;
-				nat *= this._expansion;
-			}
+			min *= this._expansion;
+			nat *= this._expansion;
 		}
 
 		return [Math.floor(min), Math.floor(nat)];

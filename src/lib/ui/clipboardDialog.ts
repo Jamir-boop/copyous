@@ -163,9 +163,8 @@ class ClipboardDialogHeader extends St.Widget {
 	}
 
 	updateHeader(show: boolean, animate: boolean = true) {
-		if (this.searchEntry.text.length > 0) show = true;
-
-		this._headerLayout.enableCollapse = this.ext.settings.get_boolean('auto-hide-search');
+		// The header is always visible when auto-hide is off or the search has text
+		if (!this.ext.settings.get_boolean('auto-hide-search') || this.searchEntry.text.length > 0) show = true;
 
 		// Only notify on changes, since the dialog restyles all items when the header visibility changes
 		if (this._headerVisible !== show) {

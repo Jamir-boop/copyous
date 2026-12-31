@@ -106,6 +106,12 @@ async function testDialog(extension: CopyousExtension) {
 		}
 	}
 
+	function expectHeader() {
+		const autoHide = settings.get_boolean('auto-hide-search');
+		const visible = dialog['_header'].headerVisible;
+		assert(autoHide || visible, 'The header is not shown when auto-hide is off');
+	}
+
 	// Check every frame, exceptions of signal handlers are only logged
 	let frames = 0;
 	let frameError: Error | undefined;
@@ -121,6 +127,7 @@ async function testDialog(extension: CopyousExtension) {
 
 	async function settle(name_: string) {
 		await Scripting.sleep(250);
+		expectHeader();
 		const { hadjustment, vadjustment } = scrollView;
 		await waitFor(
 			() => !hadjustment.get_transition('value') && !vadjustment.get_transition('value'),
@@ -418,6 +425,14 @@ async function testDialog(extension: CopyousExtension) {
 		settings.set_enum('clipboard-orientation', Clutter.Orientation.HORIZONTAL);
 		settings.set_int('clipboard-size', 1000);
 		await testLayout('Horizontal');
+
+		settings.set_boolean('auto-hide-search', false);
+		await testLayout('Horizontal without auto-hide');
+
+		settings.set_enum('clipboard-orientation', Clutter.Orientation.VERTICAL);
+		await testLayout('Vertical without auto-hide');
+
+		settings.set_boolean('auto-hide-search', true);
 
 		dialog.set_text_direction(Clutter.TextDirection.RTL);
 		await testLayout('Right-to-left');
