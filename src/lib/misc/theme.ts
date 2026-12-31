@@ -232,6 +232,6 @@ export class ThemeManager extends GObject.Object {
 		}
 
 		const color = fn(node);
-		return `rgb(${color.red},${color.green},${color.blue},${color.alpha / 255})`;
+		return `rgba(${color.red},${color.green},${color.blue},${color.alpha / 255})`;
 	}
 }
