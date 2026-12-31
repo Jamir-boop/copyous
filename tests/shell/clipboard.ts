@@ -422,6 +422,8 @@ async function testRestart(extension: CopyousExtension) {
 
 export async function run() {
 	const extension = await waitForExtensionState();
+	// initHljs() is still importing here and would replace a fake that was installed too early
+	await waitFor(() => extension.hljs !== undefined, 'highlight.js was not loaded');
 	const settings = extension.settings;
 	const incognito = settings.get_boolean('incognito');
 	const historyTime = settings.get_int('history-time');
