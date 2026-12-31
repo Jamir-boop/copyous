@@ -180,9 +180,13 @@ export default class CopyousExtension extends Extension {
 	private async initHljs() {
 		if (this.hljs) return;
 
+		const { settings } = this;
 		const hljsPath = getHljsPath(this);
 		try {
 			const hljs = (await import(hljsPath.get_uri())) as { default: HLJSApi };
+
+			// The extension can be disabled while waiting
+			if (this.settings !== settings) return;
 			this.hljs = hljs.default;
 
 			// Disable file monitor
@@ -191,11 +195,13 @@ export default class CopyousExtension extends Extension {
 
 			// Initialize extra languages
 			await this.loadHljsLanguages();
+			if (this.settings !== settings) return;
 
 			// Notify dependents
 			this.hljsCallbacks?.forEach((fn) => fn());
 			this.hljsCallbacks = undefined;
 		} catch {
+			if (this.settings !== settings) return;
 			this.hljs = null;
 
 			// Automatically load highlight.js

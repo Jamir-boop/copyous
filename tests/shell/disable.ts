@@ -38,6 +38,12 @@ async function testDisable(extension: CopyousExtension) {
 		const loaded = stylesheets();
 		if (loaded.length > 0) throw new Error(`Disabled after ${delay} ms: ${loaded.join()} is still loaded`);
 	}
+
+	// Disable while highlight.js is imported
+	extension.enable();
+	extension.disable();
+	await Scripting.sleep(200);
+	if (extension.hljs !== undefined || extension['hljsMonitor']) throw new Error('Disabled: highlight.js is loaded');
 }
 
 export async function run() {
