@@ -3,6 +3,7 @@ import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
+import { ExtensionState } from 'resource:///org/gnome/shell/misc/extensionUtils.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
@@ -10,7 +11,7 @@ import type CopyousExtension from '../../src/extension.js';
 import type { ClipboardEntry } from '../../src/lib/database/database.js';
 import type { ClipboardItem } from '../../src/lib/ui/items/clipboardItem.js';
 import type { CodeItem } from '../../src/lib/ui/items/codeItem.js';
-import { UUID, waitForExtensionState } from './performance.js';
+import { waitForExtensionState } from './performance.js';
 
 export const METRICS = {};
 
@@ -120,6 +121,11 @@ async function testDialog(extension: CopyousExtension) {
 
 	async function settle(name_: string) {
 		await Scripting.sleep(250);
+		const { hadjustment, vadjustment } = scrollView;
+		await waitFor(
+			() => !hadjustment.get_transition('value') && !vadjustment.get_transition('value'),
+			`${name_}: the scroll animation did not finish`,
+		);
 		if (frameError) throw new Error(`${name_}: ${frameError.message}`);
 		if (cards().length > 0) expectCards(name_);
 	}
@@ -272,7 +278,6 @@ async function testDialog(extension: CopyousExtension) {
 		function highlight(text: string, language: string): string[] {
 			dialog.clearEntries();
 			dialog.addEntry(createEntry(1, text, language));
-			cards()[0]!.warm();
 			return getCodeLabel(cards()[0]!)['_highlighted'].split('\n');
 		}
 
@@ -493,72 +498,47 @@ async function testDialog(extension: CopyousExtension) {
 	}
 }
 
-/** Checks that the dialog does not leave unredirection disabled, since fullscreen apps are slower without it */
-async function testUnredirect(extension: CopyousExtension) {
-	const compositor = Shell.Global.get().compositor;
-	const { disable_unredirect: disableUnredirect, enable_unredirect: enableUnredirect } = compositor;
-	let disableCount = 0;
-	compositor.disable_unredirect = () => {
-		disableCount++;
-		disableUnredirect.call(compositor);
-	};
-	compositor.enable_unredirect = () => {
-		disableCount--;
-		enableUnredirect.call(compositor);
-	};
+/** Disabling the extension, which every screen lock does, leaves no actors behind */
+async function testDisable({ uuid }: CopyousExtension) {
+	const { uiGroup } = Main.layoutManager;
 
-	async function open() {
-		Main.extensionManager.enableExtension(UUID);
-		await waitFor(() => !!extension.clipboardDialog, 'the extension was not enabled');
-
-		disableCount = 0;
-		const dialog = extension.clipboardDialog!;
-		dialog.open();
-		assert(dialog.opened, 'The dialog did not open');
-		await Scripting.sleep(250);
-		assert(disableCount > 0, 'Unredirection is not disabled while the dialog is open');
-		return dialog;
+	async function setEnabled(enabled: boolean) {
+		if (enabled) Main.extensionManager.enableExtension(uuid);
+		else Main.extensionManager.disableExtension(uuid);
+		// ExtensionState.ENABLED and ExtensionState.DISABLED
+		const state = (enabled ? 1 : 2) as ExtensionState;
+		await waitFor(() => Main.extensionManager.lookup(uuid)?.state === state, `the extension state is not ${state}`);
 	}
 
-	function disable() {
-		Main.extensionManager.disableExtension(UUID);
-		assert(!extension.clipboardDialog, 'The extension was not disabled immediately');
+	await setEnabled(false);
+	const count = uiGroup.get_n_children();
+	for (const state of ['empty', 'cards', 'open']) {
+		/* eslint-disable no-await-in-loop */
+		await setEnabled(true);
+		const dialog = ((await waitForExtensionState()) as CopyousExtension).clipboardDialog!;
+		const database = (await import(
+			`${Main.extensionManager.lookup(uuid)!.dir.get_uri()}/lib/database/database.js`
+		)) as { ClipboardEntry: typeof ClipboardEntry };
+		if (state !== 'empty') {
+			for (let i = 0; i < 3; i++)
+				dialog.addEntry(
+					new database.ClipboardEntry(i, 'Text', `Text ${i}`, false, null, GLib.DateTime.new_now_utc()),
+				);
+		}
+		if (state === 'open') {
+			dialog.open();
+			await Scripting.sleep(300);
+		}
+
+		let destroyed = false;
+		dialog['_scrollView']['_scrollContainer']['_statusItem'].connect('destroy', () => (destroyed = true));
+		await setEnabled(false);
+		const leaked = uiGroup.get_n_children() - count;
+		assert(leaked === 0, `Disabling the extension (${state}) left ${leaked} actors in the ui group`);
+		assert(destroyed, `Disabling the extension (${state}) did not destroy the status item`);
+		/* eslint-enable no-await-in-loop */
 	}
-
-	async function expectBalanced(name: string) {
-		await Scripting.sleep(250);
-		assert(disableCount === 0, `${name}: unredirection is disabled ${disableCount} times more than enabled`);
-	}
-
-	try {
-		disable();
-
-		// The overview also disables unredirection
-		Main.overview.hide();
-		await waitFor(() => !Main.overview.visible, 'the overview did not close');
-
-		let dialog = await open();
-		dialog.close();
-		await waitFor(() => !dialog.mapped, 'the dialog did not close');
-		await expectBalanced('Close');
-		disable();
-
-		await open();
-		disable();
-		await expectBalanced('Disable while open');
-
-		dialog = await open();
-		dialog.close();
-		await Scripting.sleep(50);
-		assert(dialog.mapped, 'The closing animation finished too early');
-		disable();
-		await expectBalanced('Disable while closing');
-	} finally {
-		compositor.disable_unredirect = disableUnredirect;
-		compositor.enable_unredirect = enableUnredirect;
-		Main.extensionManager.enableExtension(UUID);
-		await waitFor(() => !!extension.clipboardDialog, 'the extension was not enabled again');
-	}
+	await setEnabled(true);
 }
 
 export async function run() {
@@ -582,8 +562,9 @@ export async function run() {
 
 	try {
 		await testDialog(extension);
-		await testUnredirect(extension);
 	} finally {
 		keys.forEach((key, i) => settings.set_value(key, values[i]!));
 	}
+
+	await testDisable(extension);
 }

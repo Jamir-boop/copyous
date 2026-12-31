@@ -47,6 +47,9 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 
 		this._statusItem = new StatusItem(ext);
 		this.updateVisible();
+
+		// The status item is not a child while there are cards
+		this.connect('destroy', () => this._statusItem.destroy());
 	}
 
 	private updateVisible() {

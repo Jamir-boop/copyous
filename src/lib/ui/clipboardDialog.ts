@@ -76,11 +76,6 @@ class IncognitoButton extends St.Button {
 		this.update();
 	}
 
-	override destroy() {
-		this.ext.settings.disconnectObject(this);
-		super.destroy();
-	}
-
 	private update() {
 		const incognito = this.ext.settings.get_boolean('incognito');
 		this.checked = incognito;
@@ -155,11 +150,6 @@ class ClipboardDialogHeader extends St.Widget {
 		);
 
 		this.updateHeader(!this.ext.settings.get_boolean('auto-hide-search'), false);
-	}
-
-	override destroy() {
-		this.ext.settings.disconnectObject(this);
-		super.destroy();
 	}
 
 	get headerVisible() {
@@ -287,8 +277,6 @@ export class ClipboardDialog extends Clutter.Actor {
 	private _warmUpPaintId: number = 0;
 	private _warmingUp: boolean = false;
 
-	private readonly _ibusManager: IBusManager.IBusManager;
-
 	private readonly _monitorConstraint: Layout.MonitorConstraint;
 	private readonly _fitConstraint: FitConstraint;
 	private readonly _widthConstraint: Clutter.BindConstraint;
@@ -387,8 +375,7 @@ export class ClipboardDialog extends Clutter.Actor {
 			this,
 		);
 
-		this._ibusManager = IBusManager.getIBusManager();
-		this._ibusManager.connectObject(
+		IBusManager.getIBusManager().connectObject(
 			'focus-in',
 			() => {
 				// Update cursor after focus in since a focus out can trigger between cursor-location-changed and focus-in
@@ -425,10 +412,10 @@ export class ClipboardDialog extends Clutter.Actor {
 	override destroy() {
 		this.cancelWarmUp();
 		this.dropPendingEntries();
-		this._scrollView.stopWarming();
-		(Main.inputMethod as Clutter.InputMethod).disconnectObject(this);
-		this._ibusManager.disconnectObject(this);
-		this.ext.settings.disconnectObject(this);
+		this._clipboardItemMenu.destroy();
+
+		// The search entry resets the search when it is unmapped, which is not possible while it is destroyed
+		this.hide();
 
 		super.destroy();
 	}

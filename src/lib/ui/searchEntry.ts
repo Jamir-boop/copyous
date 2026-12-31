@@ -272,7 +272,7 @@ class ItemPopupMenu extends PopupMenu.PopupMenu<ItemPopupMenuSignals> {
 	},
 })
 export class SearchEntry extends St.Entry {
-	private _collator: Intl.Collator | undefined = new Intl.Collator(undefined, { sensitivity: 'base' });
+	private readonly _collator: Intl.Collator = new Intl.Collator(undefined, { sensitivity: 'base' });
 
 	private _prevSearch: SearchQuery | null = null;
 	private _pinned: boolean = false;
@@ -345,6 +345,9 @@ export class SearchEntry extends St.Entry {
 
 		const menuManager = new PopupMenu.PopupMenuManager(this);
 		menuManager.addMenu(this._menu, 0);
+
+		// The destroy method is not called when a parent is destroyed
+		this.connect('destroy', () => this._menu.destroy());
 
 		this._menu.connect('tag-changed', (_menu: unknown, tag: Tag | null) => {
 			this.tag = tag;
@@ -501,7 +504,7 @@ export class SearchEntry extends St.Entry {
 			this.tag,
 			excludeTagged,
 			this.type,
-			this._collator!,
+			this._collator,
 		);
 	}
 
@@ -641,13 +644,5 @@ export class SearchEntry extends St.Entry {
 
 			this.search();
 		}
-	}
-
-	override destroy() {
-		this.ext.settings.disconnectObject(this);
-		this._menu.destroy();
-		this._collator = undefined;
-
-		super.destroy();
 	}
 }
