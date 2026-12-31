@@ -36,16 +36,23 @@ export async function tryCreateSoundManager(ext: Extension | ExtensionPreference
 
 export class SoundManager {
 	private readonly _GSound: typeof GSound;
-	private readonly _context: GSound.Context;
+	private _context: GSound.Context | null = null;
 	private readonly _sounds: { [sound in Sound]?: string | null } = {};
 	private readonly _settings: CopyousSettings;
 
 	constructor(gsound: typeof GSound, ext: Extension | ExtensionPreferences) {
 		this._GSound = gsound;
-		this._context = new gsound.Context();
-		this._context.init(null);
 		this._sounds = SoundManager.initSounds();
 		this._settings = ('settings' in ext ? ext.settings : ext.getSettings()) as CopyousSettings;
+	}
+
+	/** The sound server is only needed when a sound is played */
+	private get context(): GSound.Context {
+		if (this._context) return this._context;
+
+		this._context = new this._GSound.Context();
+		this._context.init(null);
+		return this._context;
 	}
 
 	private static initSounds(): { [sound in Sound]?: string | null } {
@@ -73,10 +80,6 @@ export class SoundManager {
 		return sounds;
 	}
 
-	destroy() {
-		this._settings.disconnectObject(this);
-	}
-
 	hasSound(sound: Sound): boolean {
 		return sound in this._sounds;
 	}
@@ -97,7 +100,7 @@ export class SoundManager {
 			attrs[this._GSound.ATTR_MEDIA_FILENAME] = file;
 		}
 
-		this._context.play_full(attrs, null, (ctx, res) => {
+		this.context.play_full(attrs, null, (ctx, res) => {
 			try {
 				ctx?.play_full_finish(res);
 			} catch {
