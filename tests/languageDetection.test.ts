@@ -9,7 +9,8 @@ import { setImmediate } from 'node:timers/promises';
 
 import { detectLanguage } from '../src/lib/misc/languageDetection.js';
 
-const MAX_LENGTH = 10000;
+/** The clipboard detects the language from the first 2000 characters */
+const MAX_LENGTH = 2000;
 
 // The languages of highlight.js/lib/common, which has no types
 const COMMON =

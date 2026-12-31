@@ -6,6 +6,8 @@ import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
 import type CopyousExtension from '../../extension.js';
 import { Color } from '../common/color.js';
 import { ItemType, getImagesPath } from '../common/constants.js';
@@ -18,6 +20,7 @@ import { detectLanguage } from './languageDetection.js';
 
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
 Gio._promisify(Gio.File.prototype, 'replace_contents_async');
+Gio._promisify(Gio.File.prototype, 'replace_contents_bytes_async', 'replace_contents_finish');
 Gio._promisify(Meta.Selection.prototype, 'transfer_async');
 
 const MimeTypes = {
@@ -40,7 +43,7 @@ export type ContentType = (typeof ContentType)[keyof typeof ContentType];
 
 type ClipboardContent =
 	| { type: (typeof ContentType)['Text']; text: string }
-	| { type: (typeof ContentType)['Image']; mimetype: string; data: Uint8Array; checksum: string }
+	| { type: (typeof ContentType)['Image']; mimetype: string; data: GLib.Bytes | Uint8Array; checksum: string }
 	| { type: (typeof ContentType)['File']; paths: string[]; operation: FileOperation };
 
 interface Copy {
@@ -60,6 +63,9 @@ function tryDecodeURI(uri: string): string {
 		return uri;
 	}
 }
+
+/** Characters of a copy that language detection looks at */
+const LANGUAGE_SAMPLE_LENGTH = 2000;
 
 function contentChecksum(content: ClipboardContent): string | null {
 	switch (content.type) {
@@ -202,9 +208,9 @@ export class ClipboardManager extends GObject.Object {
 	}
 
 	public savePasteTarget() {
+		const purpose = (Main.inputMethod as Clutter.InputMethod).content_purpose;
 		this.savedTerminal =
-			isTerminalWindow(global.display.focus_window) ||
-			this.keyboard?.purpose === Clutter.InputContentPurpose.TERMINAL;
+			isTerminalWindow(global.display.focus_window) || purpose === Clutter.InputContentPurpose.TERMINAL;
 	}
 
 	public pasteContent(content: ClipboardContent) {
@@ -220,7 +226,10 @@ export class ClipboardManager extends GObject.Object {
 			this.keyboard ??= new Keyboard();
 
 			// https://github.com/Tudmotu/gnome-shell-extension-clipboard-indicator/blob/89c57703641a9d5d15f899f6e780174641911d95/extension.js#L1094
-			if (terminal ?? this.keyboard.purpose === Clutter.InputContentPurpose.TERMINAL) {
+			if (
+				terminal ??
+				(Main.inputMethod as Clutter.InputMethod).content_purpose === Clutter.InputContentPurpose.TERMINAL
+			) {
 				if (content.type === ContentType.Image) {
 					this.pasteSignalId = -1;
 					return GLib.SOURCE_REMOVE;
@@ -455,30 +464,28 @@ export class ClipboardManager extends GObject.Object {
 	}
 
 	private async getContent(mimeTypes: readonly string[]): Promise<ClipboardContent | null> {
-		const getBytes = async (mimeType: string): Promise<Uint8Array<ArrayBufferLike>> => {
+		const getBytes = async (mimeType: string): Promise<GLib.Bytes> => {
 			const out = Gio.MemoryOutputStream.new_resizable();
 			await this.selection.transfer_async(Meta.SelectionType.SELECTION_CLIPBOARD, mimeType, -1, out, null);
 			out.close(null);
-			return out.steal_as_bytes().toArray();
+			return out.steal_as_bytes();
 		};
 
 		// Image
 		const imageMimeType = MimeTypes.Image.find((value) => mimeTypes.includes(value));
 		if (imageMimeType) {
-			const bytes = await getBytes(imageMimeType);
-			if (bytes.length > 0) {
-				const checksum = GLib.compute_checksum_for_bytes(GLib.ChecksumType.MD5, bytes);
-				if (!checksum) return null;
-				return { type: ContentType.Image, mimetype: imageMimeType, data: bytes, checksum };
-			} else {
-				return null;
-			}
+			const data = await getBytes(imageMimeType);
+			if (data.get_size() === 0) return null;
+
+			const checksum = GLib.compute_checksum_for_bytes(GLib.ChecksumType.MD5, data);
+			if (!checksum) return null;
+			return { type: ContentType.Image, mimetype: imageMimeType, data, checksum };
 		}
 
 		// File
 		const fileMimeType = MimeTypes.File.find((value) => mimeTypes.includes(value));
 		if (fileMimeType) {
-			const bytes = await getBytes(fileMimeType);
+			const bytes = (await getBytes(fileMimeType)).toArray();
 			const text = this.textDecoder?.decode(bytes).trim();
 			if (text) {
 				const files = text
@@ -499,7 +506,7 @@ export class ClipboardManager extends GObject.Object {
 		// Text
 		const textMimeType = MimeTypes.Text.find((value) => mimeTypes.includes(value));
 		if (textMimeType) {
-			const bytes = await getBytes(textMimeType);
+			const bytes = (await getBytes(textMimeType)).toArray();
 			const text = this.textDecoder?.decode(bytes);
 			if (text && text.trim()) {
 				return { type: ContentType.Text, text };
@@ -536,7 +543,7 @@ export class ClipboardManager extends GObject.Object {
 			}
 
 			// Code
-			const slice = trimmed.slice(0, 10000);
+			const slice = trimmed.slice(0, LANGUAGE_SAMPLE_LENGTH);
 			const n = Math.max(1, slice.length / 100);
 			const hljs = this.ext.hljs;
 			const waitForIdle = () => this.wait((callback) => GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, callback));
@@ -564,7 +571,7 @@ export class ClipboardManager extends GObject.Object {
 				const extension = content.mimetype.split('/')[1]!;
 				const image = path.get_child(`${content.checksum}.${extension}`);
 				if (!image.query_exists(null)) {
-					await image.replace_contents_async(
+					await image.replace_contents_bytes_async(
 						content.data,
 						null,
 						false,
