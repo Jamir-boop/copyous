@@ -119,20 +119,11 @@ export function matchAction(entry: ClipboardEntry, action: Action): (string | un
  * @returns an action if an action with the id was found, undefined otherwise.
  */
 export function findActionById(config: ActionConfig, id: string): Action | undefined {
-	function findAction(actions: (Action | ActionSubmenu)[]): Action | undefined {
-		for (const action of actions) {
-			if (instanceofActionSubmenu(action)) {
-				const result = findAction(action.actions);
-				if (result) return result;
-			}
-
-			if (instanceofAction(action) && action.id === id) return action;
-		}
-
-		return undefined;
+	for (const action of getActions(config.actions)) {
+		if (action.id === id) return action;
 	}
 
-	return findAction(config.actions);
+	return undefined;
 }
 
 /**
@@ -308,15 +299,15 @@ export function saveConfig(ext: Extension | ExtensionPreferences, config: Action
 }
 
 /**
- * Get all ids in actions.
+ * All actions in the tree, including the actions of submenus.
  * @param actions the actions to iterate.
  */
-function* getIds(actions: (Action | ActionSubmenu)[]): Iterable<string> {
+function* getActions(actions: (Action | ActionSubmenu)[]): Iterable<Action> {
 	for (const action of actions) {
 		if (instanceofActionSubmenu(action)) {
-			yield* getIds(action.actions);
+			yield* getActions(action.actions);
 		} else if (instanceofAction(action)) {
-			yield action.id;
+			yield action;
 		}
 	}
 }
@@ -327,10 +318,10 @@ function* getIds(actions: (Action | ActionSubmenu)[]): Iterable<string> {
  * @param config2 the configuration to check.
  */
 export function countDifference(config1: ActionConfig, config2: ActionConfig): number {
-	const ids1 = new Set(getIds(config1.actions));
+	const ids1 = new Set(Array.from(getActions(config1.actions), (action) => action.id));
 
 	let count = 0;
-	for (const id of getIds(config2.actions)) {
+	for (const { id } of getActions(config2.actions)) {
 		if (!ids1.has(id)) count++;
 	}
 
@@ -361,7 +352,7 @@ export function mergeConfig(config1: ActionConfig, config2: ActionConfig): Actio
 		}
 	}
 
-	const ids = new Set(getIds(config1.actions));
+	const ids = new Set(Array.from(getActions(config1.actions), (action) => action.id));
 	let filtered = Array.from(filterActions(config2.actions));
 
 	// Group submenus in config2 with the first occurrence of the submenu in config1
