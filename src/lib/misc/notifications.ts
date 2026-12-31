@@ -26,6 +26,10 @@ export class NotificationManager extends GObject.Object {
 		super();
 	}
 
+	destroy() {
+		this._source?.destroy(MessageTray.NotificationDestroyedReason.SOURCE_CLOSED);
+	}
+
 	private get source() {
 		if (this._source) return this._source;
 
