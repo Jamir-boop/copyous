@@ -52,6 +52,15 @@ interface Copy {
 	previousSave: boolean;
 }
 
+/** Decodes a URI, or returns it unchanged if the file name is not valid UTF-8 */
+function tryDecodeURI(uri: string): string {
+	try {
+		return decodeURI(uri);
+	} catch {
+		return uri;
+	}
+}
+
 function contentChecksum(content: ClipboardContent): string | null {
 	switch (content.type) {
 		case ContentType.Text:
@@ -59,7 +68,7 @@ function contentChecksum(content: ClipboardContent): string | null {
 		case ContentType.Image:
 			return content.checksum;
 		case ContentType.File: {
-			const s = content.paths.map((f) => decodeURI(f).substring('file://'.length)).join('\n');
+			const s = content.paths.map((f) => tryDecodeURI(f).substring('file://'.length)).join('\n');
 			return GLib.compute_checksum_for_string(GLib.ChecksumType.MD5, s, -1);
 		}
 	}

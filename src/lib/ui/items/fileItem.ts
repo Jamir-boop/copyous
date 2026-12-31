@@ -26,9 +26,24 @@ import {
 import { SearchQuery } from '../searchEntry.js';
 import { ClipboardItem } from './clipboardItem.js';
 
+/** Gets the path of a file, or the URI if the path is not valid UTF-8 */
+export function getPathOrUri(file: Gio.File): string | null {
+	try {
+		return file.get_path();
+	} catch {
+		return file.get_uri();
+	}
+}
+
 export function formatFile(file: Gio.File): string {
-	const relative = Gio.File.new_for_path(GLib.get_home_dir()).get_relative_path(file);
-	return relative !== null ? `~/${relative}` : file.get_path()!;
+	try {
+		const relative = Gio.File.new_for_path(GLib.get_home_dir()).get_relative_path(file);
+		if (relative !== null) return `~/${relative}`;
+	} catch {
+		// The path is not valid UTF-8
+	}
+
+	return getPathOrUri(file)!;
 }
 
 @registerClass()

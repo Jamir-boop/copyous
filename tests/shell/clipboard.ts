@@ -1,7 +1,9 @@
 import type Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
+import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
+import type St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
@@ -38,11 +40,14 @@ const fakeHljs = {
 	},
 } as unknown as HLJSApi;
 
-function copy(text: string): Meta.SelectionSource {
-	const source = Meta.SelectionSourceMemory.new('text/plain;charset=utf-8', new TextEncoder().encode(text));
+function copyAs(mimeType: string, text: string): Meta.SelectionSource {
+	const source = Meta.SelectionSourceMemory.new(mimeType, new TextEncoder().encode(text));
 	Shell.Global.get().display.get_selection().set_owner(Meta.SelectionType.SELECTION_CLIPBOARD, source);
 	return source;
 }
+
+const copy = (text: string) => copyAs('text/plain;charset=utf-8', text);
+const copyFiles = (files: string) => copyAs('x-special/gnome-copied-files', `copy\n${files}`);
 
 function longCode(name: string): string {
 	return `// ${RUN_ID} ${name}\n`.padEnd(LONG_LENGTH, 'const a = 1;\n');
@@ -214,6 +219,63 @@ async function testClipboard(extension: CopyousExtension) {
 	manager['getContent'] = getContent;
 	copy(expected[0]!);
 	await expectSaved('Incognito content read late', start, expected);
+
+	// File names, of which some are not valid UTF-8
+	const sendNotification = settings.get_boolean('send-notification');
+	settings.set_boolean('send-notification', true);
+	const directory = GLib.build_filenamev([GLib.get_tmp_dir(), RUN_ID]);
+	GLib.mkdir_with_parents(directory, 0o700);
+	const uri = (name: string) => `file://${directory}/${name}`;
+	try {
+		// A file that exists also has a preview
+		const existing = Gio.File.new_for_uri(uri('caf%E9.txt'));
+		existing.replace_contents('made-up text', null, false, Gio.FileCreateFlags.NONE, null);
+
+		for (const files of [
+			uri('caf%E9.txt'),
+			`file://${GLib.get_home_dir()}/${RUN_ID}%E9.txt`,
+			`${uri('a%E9.txt')}\n${uri('b.txt')}`,
+			`${uri('d%E9/a.txt')}\n${uri('d%E9/b.txt')}`,
+		]) {
+			/* eslint-disable no-await-in-loop */
+			start = emitted.length;
+			copyFiles(files);
+			await expectSaved('File name', start, [files]);
+
+			const entry = emitted.at(-1)!;
+			const items = extension.clipboardDialog!['_scrollView']['_scrollContainer'].get_children();
+			if (!items.some((item: Clutter.Actor) => 'entry' in item && item.entry === entry)) {
+				throw new Error(`File name: ${files} has no card`);
+			}
+
+			const { text } = extension['indicator']['_previewWidget'] as St.Label;
+			const name = entry.type === 'File' ? GLib.path_get_basename(files) : '2 Files';
+			if (text !== name) throw new Error(`File name: the indicator shows ${text} instead of ${name}`);
+
+			const notification = extension.notificationManager!['source'].notifications.at(-1);
+			if (!notification?.title.includes('File')) throw new Error(`File name: ${files} has no notification`);
+
+			copy(shortText(`after ${name} ${start}`));
+			await waitFor(() => emitted.length > start + 1, 'File name: the next copy was not saved');
+			await manager.copyEntry(entry);
+			const [type] = Shell.Global.get()
+				.display.get_selection()
+				.get_mimetypes(Meta.SelectionType.SELECTION_CLIPBOARD);
+			if (type !== 'x-special/gnome-copied-files') throw new Error(`File name: ${files} was not copied back`);
+			/* eslint-enable no-await-in-loop */
+		}
+
+		// When the file manager closes, the paths are offered again as text
+		start = emitted.length;
+		copyFiles(uri('canci%C3%B3n.txt'));
+		await expectSaved('Valid file name', start, [uri('canci%C3%B3n.txt')]);
+		copy(`${directory}/canción.txt`);
+		await expectSaved('Paths offered again as text', start, [uri('canci%C3%B3n.txt')]);
+	} finally {
+		settings.set_boolean('send-notification', sendNotification);
+		Gio.File.new_for_uri(uri('caf%E9.txt')).delete(null);
+		GLib.rmdir(directory);
+	}
 
 	// Destroy, last because the extension no longer has a clipboard manager afterwards
 	start = emitted.length;

@@ -12,7 +12,7 @@ import { ClipboardEntry } from '../../database/database.js';
 import { ContentPreview } from '../components/contentPreview.js';
 import { SearchQuery } from '../searchEntry.js';
 import { ClipboardItem } from './clipboardItem.js';
-import { formatFile } from './fileItem.js';
+import { formatFile, getPathOrUri } from './fileItem.js';
 
 export function commonDirectory(files: Gio.File[]): Gio.File {
 	return files
@@ -144,7 +144,7 @@ export class FilesItem extends ClipboardItem {
 		const files: Gio.File[] = entry.content
 			.split('\n')
 			.map((f: string) => Gio.File.new_for_uri(f))
-			.filter((f) => f.get_path() !== null);
+			.filter((f) => getPathOrUri(f) !== null);
 		const common = commonDirectory(files);
 
 		const filePath = new St.Label({
@@ -154,10 +154,18 @@ export class FilesItem extends ClipboardItem {
 		filePath.clutter_text.ellipsize = Pango.EllipsizeMode.START;
 		this._content.add_child(filePath);
 
-		const relativeFiles = files.map((f) => common.get_relative_path(f)).filter((f) => f !== null);
+		const relativeFiles = files
+			.map((f) => {
+				try {
+					return common.get_relative_path(f);
+				} catch {
+					return f.get_uri();
+				}
+			})
+			.filter((f) => f !== null);
 		this._content.add_child(new FilesPreview(relativeFiles));
 
-		this._files = files.map((f) => f.get_path()?.toLowerCase() ?? '');
+		this._files = files.map((f) => getPathOrUri(f)?.toLowerCase() ?? '');
 		if (filePath.text.startsWith('~')) {
 			this._formattedFiles = files.map((f) => formatFile(f).toLowerCase());
 		}

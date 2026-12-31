@@ -1,4 +1,5 @@
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
@@ -186,8 +187,14 @@ export class ClipboardIndicator extends PanelMenu.Button {
 				this.showImageFile(Gio.File.new_for_uri(entry.content));
 				break;
 			case ItemType.File: {
-				const file = Gio.File.new_for_uri(entry.content).get_basename();
-				this.showText(file ?? '', true);
+				let name: string | null;
+				try {
+					name = Gio.File.new_for_uri(entry.content).get_basename();
+				} catch {
+					// The name is not valid UTF-8
+					name = GLib.path_get_basename(entry.content);
+				}
+				this.showText(name ?? '', true);
 				break;
 			}
 			case ItemType.Files: {
