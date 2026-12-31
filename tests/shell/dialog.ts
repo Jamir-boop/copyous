@@ -272,6 +272,7 @@ async function testDialog(extension: CopyousExtension) {
 		function highlight(text: string, language: string): string[] {
 			dialog.clearEntries();
 			dialog.addEntry(createEntry(1, text, language));
+			cards()[0]!.warm();
 			return getCodeLabel(cards()[0]!)['_highlighted'].split('\n');
 		}
 

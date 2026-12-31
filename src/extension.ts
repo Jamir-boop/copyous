@@ -35,6 +35,7 @@ export default class CopyousExtension extends Extension {
 	private hljsMonitor: Gio.FileMonitor | undefined;
 	private hljsLanguages: Set<string> | undefined;
 	private hljsCallbacks: Set<() => void> | undefined;
+	private hljsSourceId: number = 0;
 
 	public themeManager: ThemeManager | undefined;
 
@@ -201,9 +202,21 @@ export default class CopyousExtension extends Extension {
 			await this.loadHljsLanguages();
 			if (this.settings !== settings) return;
 
-			// Notify dependents
-			this.hljsCallbacks?.forEach((fn) => fn());
-			this.hljsCallbacks = undefined;
+			// Notify one dependent per idle step, since all code cards together would block the shell
+			const callbacks = this.hljsCallbacks;
+			if (!callbacks) return;
+			this.hljsSourceId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+				const [fn] = callbacks;
+				if (fn) {
+					callbacks.delete(fn);
+					fn();
+					return GLib.SOURCE_CONTINUE;
+				}
+
+				this.hljsCallbacks = undefined;
+				this.hljsSourceId = 0;
+				return GLib.SOURCE_REMOVE;
+			});
 		} catch {
 			if (this.settings !== settings) return;
 			this.hljs = null;
@@ -354,6 +367,8 @@ export default class CopyousExtension extends Extension {
 		this.hljsMonitor = undefined;
 		this.hljsLanguages = undefined;
 		this.hljsCallbacks = undefined;
+		if (this.hljsSourceId) GLib.source_remove(this.hljsSourceId);
+		this.hljsSourceId = 0;
 
 		// Theme
 		this.themeManager?.destroy();

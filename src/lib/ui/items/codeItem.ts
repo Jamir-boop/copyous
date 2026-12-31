@@ -1,5 +1,4 @@
 import Clutter from 'gi://Clutter';
-import GObject from 'gi://GObject';
 
 import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -60,10 +59,12 @@ export class CodeItem extends ClipboardItem {
 
 		// Update label
 		this.updateCode();
-		this.entry.bind_property('content', this._code, 'code', GObject.BindingFlags.SYNC_CREATE);
 		this.entry.connectObject(
 			'notify::content',
-			this.updateCodeInfo.bind(this),
+			() => {
+				this.updateCodeInfo();
+				if (!this.cold) this.showCode();
+			},
 			'notify::metadata',
 			() => {
 				const m = { language: null, ...this.entry.metadata };
@@ -74,6 +75,20 @@ export class CodeItem extends ClipboardItem {
 		);
 
 		this.updateCodeInfo();
+	}
+
+	public override warm() {
+		this.showCode();
+		super.warm();
+	}
+
+	/** Highlights the current text. An empty string is not highlighted. */
+	private showCode() {
+		if (!this.entry.content) {
+			if (this._code.code) this._code.code = '';
+			return;
+		}
+		this._code.code = this.entry.content;
 	}
 
 	private updateCode() {

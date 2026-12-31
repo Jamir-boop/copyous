@@ -399,7 +399,11 @@ export class CodeLabel extends St.Label {
 	}
 
 	private updateText() {
-		if (this._code == null) return;
+		if (!this._code) {
+			this._highlighted = '';
+			this.updateLabel();
+			return;
+		}
 
 		// Trim indentation before highlighting to prevent empty lines
 		const code = normalizeIndentation(this.cutToPreview(trim(this._code), NORMALIZE_MARGIN), this.tabWidth);

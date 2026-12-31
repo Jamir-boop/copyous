@@ -496,11 +496,38 @@ async function testCards(extension: CopyousExtension) {
 		assert(remote['_imagePreview'].has_style_class_name('missing-image'), 'The remote image is not missing');
 	}
 
+	async function testHighlighting() {
+		const entry = createEntry('Code', 'const a = 1;', JAVASCRIPT);
+		const card = addCard<CodeItem>(entry);
+		const isHighlighted = (item: CodeItem) => item['_code']['_highlighted'].includes('<span');
+		assertEqual([card.cold, card['_code']['_highlighted']], [true, ''], 'Text of a cold card');
+		entry.content = 'const b = 1;';
+		assertEqual(card['_code']['_highlighted'], '', 'Changed text of a cold card');
+		card.warm();
+		assert(isHighlighted(card), 'A warm card is not highlighted');
+		entry.content = '';
+		assertEqual(card['_code']['_highlighted'], '', 'Empty text');
+
+		// Cards are highlighted one by one when highlight.js is loaded after them
+		extension.hljs = null;
+		dialog.clearEntries();
+		for (let i = 0; i < 4; i++) dialog.addEntry(createEntry('Code', 'const a = 1;', JAVASCRIPT));
+		const cards = container.get_children().filter((child: Clutter.Actor) => 'entry' in child) as (CodeItem &
+			ClipboardItem)[];
+		const [cold, ...warm] = cards;
+		warm.forEach((item) => item.warm());
+		await extension['initHljs']();
+		assert(!warm.every(isHighlighted), 'All cards are highlighted in one block');
+		await waitFor(() => warm.every(isHighlighted), 'the warm cards were not highlighted');
+		assertEqual(cold!['_code']['_highlighted'], '', 'A cold card after loading highlight.js');
+	}
+
 	await testFiles();
 	await testFileCards();
 	await testFileVisibility();
 	await testLinks();
 	await testImageSizes();
+	await testHighlighting();
 }
 
 export async function run() {
