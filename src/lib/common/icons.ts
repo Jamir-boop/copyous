@@ -31,7 +31,6 @@ export const Icon = {
 	Delete: 'user-trash-symbolic',
 	Down: 'pan-down-symbolic',
 	DragHandle: 'list-drag-handle-symbolic',
-	Edit: 'document-edit-symbolic',
 	Help: 'help-about-symbolic',
 	Hide: 'view-conceal-symbolic',
 	Left: 'pan-start-symbolic',

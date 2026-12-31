@@ -68,9 +68,6 @@ export class ConfirmClearHistoryDialog extends ModalDialog.ModalDialog {
 }
 
 @registerClass({
-	Properties: {
-		incognito: GObject.ParamSpec.boolean('incognito', null, null, GObject.ParamFlags.READWRITE, false),
-	},
 	Signals: {
 		'open-dialog': {},
 		'clear-history': {
@@ -79,8 +76,6 @@ export class ConfirmClearHistoryDialog extends ModalDialog.ModalDialog {
 	},
 })
 export class ClipboardIndicator extends PanelMenu.Button {
-	private _incognito: boolean = false;
-
 	declare menu: PopupMenu.PopupMenu;
 	private readonly _box: St.BoxLayout;
 	private readonly _icon: St.Icon;
@@ -113,15 +108,14 @@ export class ClipboardIndicator extends PanelMenu.Button {
 		Main.panel.addToStatusArea(ext.uuid, this, 1, 'right');
 
 		// Bind properties
-		this.ext.settings.connectObject(
-			'changed::indicator-display',
-			this.updateSettings.bind(this),
-			'changed::incognito',
-			this.updateSettings.bind(this),
-			this,
-		);
-
-		this.bind_property('incognito', this._incognitoSwitch, 'state', GObject.BindingFlags.BIDIRECTIONAL);
+		this.ext.settings.connectObject('changed::indicator-display', this.updateSettings.bind(this), this);
+		this._incognitoSwitch.connect('notify::state', () => {
+			this._icon.gicon = loadIcon(
+				this.ext,
+				this._incognitoSwitch.state ? Icon.ClipboardDisabled : Icon.Clipboard,
+			);
+		});
+		this.ext.settings.bind('incognito', this._incognitoSwitch, 'state', Gio.SettingsBindFlags.DEFAULT);
 
 		this.updateSettings();
 	}
@@ -130,19 +124,6 @@ export class ClipboardIndicator extends PanelMenu.Button {
 		if (VERSION < 50) return;
 
 		this._clickGesture.set_required_button(Clutter.BUTTON_SECONDARY);
-	}
-
-	get incognito() {
-		return this._incognito;
-	}
-
-	set incognito(value: boolean) {
-		if (this._incognito === value) return;
-		this._incognitoSwitch.state = value;
-		this._incognito = value;
-		this._icon.gicon = loadIcon(this.ext, value ? Icon.ClipboardDisabled : Icon.Clipboard);
-		this.ext.settings.set_boolean('incognito', value);
-		this.notify('incognito');
 	}
 
 	private set previewWidget(widget: St.Widget) {
@@ -165,11 +146,10 @@ export class ClipboardIndicator extends PanelMenu.Button {
 		this.visible = indicatorDisplay !== IndicatorDisplay.Hidden;
 		this._icon.visible = showIconIndicator;
 		if (this._previewWidget) this._previewWidget.visible = showContentIndicator;
-		this.incognito = this.ext.settings.get_boolean('incognito');
 	}
 
 	toggleIncognito() {
-		this.incognito = !this.incognito;
+		this._incognitoSwitch.toggle();
 	}
 
 	animate() {
