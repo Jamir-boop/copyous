@@ -509,7 +509,6 @@ export class ClipboardDialog extends Clutter.Actor {
 		}
 
 		this.opened = true;
-		global.compositor.disable_unredirect();
 
 		this._dialog.ease({
 			opacity: 255,
@@ -571,7 +570,6 @@ export class ClipboardDialog extends Clutter.Actor {
 				this._grab = null;
 				this._closing = false;
 				this.hide();
-				global.compositor.enable_unredirect();
 			},
 		});
 	}
