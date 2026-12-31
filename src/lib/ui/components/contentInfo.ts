@@ -1,6 +1,5 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
-import GObject from 'gi://GObject';
 import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
 import St from 'gi://St';
@@ -8,7 +7,7 @@ import St from 'gi://St';
 import { Extension, gettext as _, ngettext } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import type CopyousExtension from '../../../extension.js';
-import { enumParamSpec, registerClass } from '../../common/gjs.js';
+import { registerClass } from '../../common/gjs.js';
 import { Icon, loadIcon } from '../../common/icons.js';
 import { TextCountMode } from '../../common/settings.js';
 import { FileType } from './contentPreview.js';
@@ -69,73 +68,45 @@ export class ContentInfo extends St.BoxLayout {
 	}
 }
 
-@registerClass({
-	Properties: {
-		'text': GObject.ParamSpec.string('text', null, null, GObject.ParamFlags.WRITABLE, ''),
-		'text-count-mode': enumParamSpec('text-count-mode', GObject.ParamFlags.WRITABLE, TextCountMode, 0),
-	},
-})
+@registerClass()
 export class TextInfo extends ContentInfo {
 	private readonly _countLabel: St.Label;
 
-	private _text: string;
-	private _textCountMode: TextCountMode;
-
-	constructor(text: string, textCountMode: TextCountMode) {
+	constructor() {
 		super();
 
 		this._countLabel = new St.Label();
 		this.left.add_child(this._countLabel);
-
-		this._text = text;
-		this._textCountMode = textCountMode;
-		this.updateCount();
 	}
 
-	set text(text: string) {
-		if (this._text === text) return;
-		this._text = text;
-		this.updateCount();
-	}
-
-	set textCountMode(countMode: TextCountMode) {
-		if (this._textCountMode === countMode) return;
-		this._textCountMode = countMode;
-		this.updateCount();
-	}
-
-	private updateCount() {
-		if (this._textCountMode === TextCountMode.Characters) {
+	public updateCount(text: string, textCountMode: TextCountMode) {
+		if (textCountMode === TextCountMode.Characters) {
 			const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 			let count = 0;
-			for (const _segment of segmenter.segment(this._text)) count++;
+			for (const _segment of segmenter.segment(text)) count++;
 
 			this._countLabel.text = ngettext('%d char', '%d chars', count).format(count);
-		} else if (this._textCountMode === TextCountMode.Words) {
+		} else if (textCountMode === TextCountMode.Words) {
 			const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
 			let count = 0;
-			for (const segment of segmenter.segment(this._text)) {
+			for (const segment of segmenter.segment(text)) {
 				if (segment.isWordLike) count++;
 			}
 
 			this._countLabel.text = ngettext('%d word', '%d words', count).format(count);
-		} else if (this._textCountMode === TextCountMode.Lines) {
-			const count = countLines(this._text);
+		} else if (textCountMode === TextCountMode.Lines) {
+			const count = countLines(text);
 			this._countLabel.text = ngettext('%d line', '%d lines', count).format(count);
 		}
 	}
 }
 
-@registerClass({
-	Properties: {
-		language: GObject.ParamSpec.string('language', null, null, GObject.ParamFlags.WRITABLE, null),
-	},
-})
+@registerClass()
 export class CodeInfo extends TextInfo {
 	private readonly _languageLabel: St.Label;
 
-	constructor(text: string, textCountMode: TextCountMode, language: string | null) {
-		super(text, textCountMode);
+	constructor(language: string | null) {
+		super();
 
 		this._languageLabel = new St.Label({
 			style_class: 'language',

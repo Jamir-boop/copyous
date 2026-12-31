@@ -8,7 +8,7 @@ import type CopyousExtension from '../../../extension.js';
 import { registerClass } from '../../common/gjs.js';
 import { CustomColorScheme } from '../../common/settings.js';
 import { Language } from '../../database/database.js';
-import { MIN_LINE_HEIGHT, cut, getPreviewLength, normalizeIndentation, trim } from './label.js';
+import { MIN_LINE_HEIGHT, NORMALIZE_MARGIN, cut, getPreviewLength, normalizeIndentation, trim } from './label.js';
 
 // https://gitlab.gnome.org/GNOME/gtksourceview/-/blob/master/data/styles/Adwaita-dark.xml
 // https://gitlab.gnome.org/GNOME/gtksourceview/-/blob/master/data/styles/Adwaita.xml
@@ -356,11 +356,11 @@ export class CodeLabel extends St.Label {
 		this.updateText();
 	}
 
-	private cutToPreview(text: string): string {
+	private cutToPreview(text: string, margin: number = 1): string {
 		if (!this._previewSize) return text;
 
 		const [width, height] = this._previewSize;
-		const maxLength = getPreviewLength(width, height);
+		const maxLength = getPreviewLength(width, height) * margin;
 		if (text.length <= maxLength) return text;
 
 		// A single line wraps, but multiple lines do not and need a limit per line to show all lines that fit
@@ -386,13 +386,13 @@ export class CodeLabel extends St.Label {
 		if (this._code == null) return;
 
 		// Trim indentation before highlighting to prevent empty lines
-		let text = normalizeIndentation(trim(this._code), this.tabWidth);
+		let text = normalizeIndentation(this.cutToPreview(trim(this._code), NORMALIZE_MARGIN), this.tabWidth);
 		let language: string | undefined;
 		if (this.syntaxHighlighting && this.ext.hljs != null) {
 			language =
 				this.language && this.ext.hljs.getLanguage(this.language.id) != null ? this.language.id : undefined;
 
-			// Detect the language of the full text and store it
+			// Detect the language and store it
 			if (!language) {
 				language = this.ext.hljs.highlightAuto(text).language;
 				if (language) {

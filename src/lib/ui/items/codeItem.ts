@@ -90,17 +90,15 @@ export class CodeItem extends ClipboardItem {
 
 	private updateCodeInfo() {
 		const show = this.codeItemSettings.get_boolean('show-code-info');
-		const textCountMode = this.codeItemSettings.get_enum('text-count-mode');
+		if (this._codeInfo) this._codeInfo.visible = show;
+		if (!show) return;
 
-		if (this._codeInfo) {
-			this._codeInfo.visible = show;
-			this._codeInfo.text = this.entry.content;
-			this._codeInfo.textCountMode = textCountMode;
-		} else if (show) {
+		if (!this._codeInfo) {
 			const m = { language: null, ...this.entry.metadata };
-			this._codeInfo = new CodeInfo(this.entry.content, textCountMode, m.language?.name ?? null);
+			this._codeInfo = new CodeInfo(m.language?.name ?? null);
 			this._content.add_child(this._codeInfo);
 		}
+		this._codeInfo.updateCount(this.entry.content, this.codeItemSettings.get_enum('text-count-mode'));
 	}
 
 	override destroy() {

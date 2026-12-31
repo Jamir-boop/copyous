@@ -63,16 +63,14 @@ export class TextItem extends ClipboardItem {
 
 	private updateTextInfo() {
 		const show = this.textItemSettings.get_boolean('show-text-info');
-		const textCountMode = this.textItemSettings.get_enum('text-count-mode');
+		if (this._textInfo) this._textInfo.visible = show;
+		if (!show) return;
 
-		if (this._textInfo) {
-			this._textInfo.visible = show;
-			this._textInfo.text = this.entry.content;
-			this._textInfo.textCountMode = textCountMode;
-		} else if (show) {
-			this._textInfo = new TextInfo(this.entry.content, textCountMode);
+		if (!this._textInfo) {
+			this._textInfo = new TextInfo();
 			this._content.add_child(this._textInfo);
 		}
+		this._textInfo.updateCount(this.entry.content, this.textItemSettings.get_enum('text-count-mode'));
 	}
 
 	override destroy() {

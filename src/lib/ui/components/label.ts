@@ -8,6 +8,12 @@ const MIN_GLYPH_WIDTH = 2;
 
 export const MIN_LINE_HEIGHT = 8;
 
+/**
+ * A long text is cut to this many times the length that fits before its indentation is normalized, since that takes time
+ * and makes the text shorter
+ */
+export const NORMALIZE_MARGIN = 4;
+
 interface ConstructorProps {
 	tabWidth: number;
 }
@@ -17,7 +23,9 @@ interface ConstructorProps {
  * @param text The text to trim
  */
 export function trim(text: string): string {
-	return text.replace(/^([ \t]*\n)*/, '').replace(/(\n[ \t]*)*$/, '');
+	// Not a regex for the trailing lines, since that takes quadratic time for many blank lines
+	const end = text.indexOf('\n', text.trimEnd().length);
+	return (end === -1 ? text : text.slice(0, end)).replace(/^([ \t]*\n)*/, '');
 }
 
 /**
@@ -113,6 +121,7 @@ export class Label extends St.Label {
 	}
 
 	private updateLabel() {
-		this.text = cut(normalizeIndentation(trim(this.label), this.tabWidth), this._maxLength);
+		const text = cut(trim(this.label), this._maxLength * NORMALIZE_MARGIN);
+		this.text = cut(normalizeIndentation(text, this.tabWidth), this._maxLength);
 	}
 }

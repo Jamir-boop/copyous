@@ -7,8 +7,12 @@ import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
 import type CopyousExtension from '../../src/extension.js';
 import type { ClipboardEntry, Metadata } from '../../src/lib/database/database.js';
+import type { TextInfo } from '../../src/lib/ui/components/contentInfo.js';
 import type { EditDialog } from '../../src/lib/ui/components/editDialog.js';
+import type * as LabelModule from '../../src/lib/ui/components/label.js';
 import type { ClipboardItem } from '../../src/lib/ui/items/clipboardItem.js';
+import type { CodeItem } from '../../src/lib/ui/items/codeItem.js';
+import type { TextItem } from '../../src/lib/ui/items/textItem.js';
 import { waitForExtensionState } from './performance.js';
 
 export const METRICS = {};
@@ -20,6 +24,15 @@ function assert(condition: boolean, message: string): asserts condition {
 function assertEqual(actual: unknown, expected: unknown, message: string) {
 	const [a, b] = [JSON.stringify(actual), JSON.stringify(expected)];
 	assert(a === b, `${message}: expected ${b}, but got ${a}`);
+}
+
+/** Fails if a card takes long enough to notice. The limit is high, since other programs can use the processor too. */
+function measure(name: string, callback: () => void) {
+	const start = GLib.get_monotonic_time();
+	callback();
+	const time = (GLib.get_monotonic_time() - start) / 1000;
+	log(`${name} took ${time.toFixed(1)} ms`);
+	assert(time < 250, `${name} took ${time.toFixed(0)} ms`);
 }
 
 async function waitFor(condition: () => boolean, message: string) {
@@ -107,7 +120,60 @@ async function testCards(extension: CopyousExtension) {
 		assertEqual(Main.layoutManager.uiGroup.get_n_children(), actorCount, 'Actors after closing the edit dialog');
 	}
 
+	async function testLongTexts() {
+		const { trim } = (await importModule('ui/components/label.js')) as typeof LabelModule;
+		assertEqual(trim(' \n\t\n  a \n\n b \n \t\n'), '  a \n\n b ', 'Trimmed text');
+		assertEqual(trim('\n \n'), '', 'Trimmed blank text');
+
+		const text = `${' \n'.repeat(100_000)}first line\n${'\n'.repeat(100_000)}last line${'\n '.repeat(100_000)}`;
+		measure('A text card with 300,000 blank lines', () => {
+			const card = addCard<TextItem>(createEntry('Text', text));
+			assert(card['_text'].text.startsWith('first line\n\n'), 'The text does not start with the first line');
+		});
+		measure('A code card with 300,000 blank lines', () => {
+			const card = addCard<CodeItem>(createEntry('Code', text, JAVASCRIPT));
+			card.warm();
+			assert(
+				card['_code']['_highlighted'].startsWith('first line\n\n'),
+				'The code does not start with the first line',
+			);
+		});
+
+		// Only the characters that fit are normalized
+		const indented = '\n' + '\t\tindented line\n'.repeat(100_000);
+		const card = addCard<TextItem>(createEntry('Text', indented));
+		assert(/^(indented line\n){100}/.test(card['_text'].text), 'The indentation is not removed');
+		assert(card['_text'].text.length < 5000, `The card renders ${card['_text'].text.length} characters`);
+		assertEqual(card.entry.content.length, indented.length, 'Length of the entry');
+	}
+
+	function testTextInfo() {
+		const text = extension.settings.get_child('text-item') as Gio.Settings;
+		const code = extension.settings.get_child('code-item') as Gio.Settings;
+		for (const [type, settings, key, info, metadata] of [
+			['Text', text, 'show-text-info', '_textInfo', null],
+			['Code', code, 'show-code-info', '_codeInfo', JAVASCRIPT],
+		] as const) {
+			const card = addCard<Record<string, TextInfo>>(createEntry(type, 'const a = 1;', metadata));
+			assert(card[info] === undefined, `The ${type} info is created while it is hidden`);
+
+			settings.set_boolean(key, true);
+			const label = card[info]!['_countLabel'];
+			assertEqual(label.text, '12 chars', `Count of the ${type} info`);
+
+			settings.set_boolean(key, false);
+			card.entry.content = 'let a;';
+			assertEqual([card[info]!.visible, label.text], [false, '12 chars'], `Hidden ${type} info`);
+
+			settings.set_boolean(key, true);
+			assertEqual([card[info]!.visible, label.text], [true, '6 chars'], `${type} info that is shown again`);
+			settings.reset(key);
+		}
+	}
+
 	await testEditDialog();
+	await testLongTexts();
+	testTextInfo();
 }
 
 export async function run() {
