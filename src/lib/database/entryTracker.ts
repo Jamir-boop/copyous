@@ -184,8 +184,10 @@ export class ClipboardEntryTracker {
 	}
 
 	public async destroy() {
-		await this._database?.close();
+		// Unset the database first so that a pending insert does not continue on a closing database
+		const database = this._database;
 		this._database = undefined;
+		await database?.close();
 	}
 
 	/**
@@ -238,10 +240,12 @@ export class ClipboardEntryTracker {
 	}
 
 	public async deleteOldest() {
+		if (!this._database) return;
+
 		const N = this.ext.settings.get_int('history-length');
 		const M = this.ext.settings.get_int('history-time');
-		const deleted = await this._database?.deleteOldest(N, M);
-		if (deleted) deleted.forEach((id) => this.deleteFromDatabase(id));
+		const deleted = await this._database.deleteOldest(N, M);
+		deleted.forEach((id) => this.deleteFromDatabase(id));
 	}
 
 	private track(...entries: ClipboardEntry[]) {

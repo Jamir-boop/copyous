@@ -14,6 +14,7 @@ import { registerClass } from '../common/gjs.js';
 import { ClipboardEntry, FileOperation, Metadata } from '../database/database.js';
 import { ClipboardEntryTracker } from '../database/entryTracker.js';
 import { Keyboard } from './keyboard.js';
+import { detectLanguage } from './languageDetection.js';
 
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
 Gio._promisify(Gio.File.prototype, 'replace_contents_async');
@@ -26,6 +27,9 @@ const MimeTypes = {
 	File: ['x-special/gnome-copied-files', 'text/uri-list'],
 	Sensitive: ['x-kde-passwordManagerHint'],
 } as const;
+
+/** Time in ms that later copies wait for a slow client, so that they are saved in copy order. */
+const READ_TIMEOUT = 500;
 
 export const ContentType = {
 	Text: 0,
@@ -96,6 +100,12 @@ export class ClipboardManager extends GObject.Object {
 
 	private prevClipboard: [ContentType, string] | null = null;
 
+	/** Saves the copied items one after the other. */
+	private saveQueue: Promise<void> = Promise.resolve();
+	private waitId: number = -1;
+	private resolveWait: ((value: boolean) => void) | undefined;
+	private destroyed: boolean = false;
+
 	/** Whether the paste target captured when the dialog opened is a terminal. */
 	private savedTerminal: boolean | null = null;
 
@@ -112,6 +122,8 @@ export class ClipboardManager extends GObject.Object {
 	}
 
 	public destroy() {
+		this.destroyed = true;
+
 		this.textDecoder = undefined;
 		this.textEncoder = undefined;
 		this.graphemeSegmenter = undefined;
@@ -123,6 +135,7 @@ export class ClipboardManager extends GObject.Object {
 		if (this.pasteSignalId >= 0) GLib.source_remove(this.pasteSignalId);
 		this.signalId = -1;
 		this.pasteSignalId = -1;
+		this.cancelWait();
 	}
 
 	public copyContent(content: ClipboardContent) {
@@ -266,7 +279,7 @@ export class ClipboardManager extends GObject.Object {
 		return !this.ext.settings.get_boolean('incognito');
 	}
 
-	private async ownerChanged(
+	private ownerChanged(
 		_selection: Meta.Selection,
 		selectionType: Meta.SelectionType,
 		selectionSource: Meta.SelectionSource | null,
@@ -275,45 +288,116 @@ export class ClipboardManager extends GObject.Object {
 			if (selectionSource === null) return;
 			if (selectionType !== Meta.SelectionType.SELECTION_CLIPBOARD) return;
 
+			// Check this at the time of the copy, since incognito mode and the focused window can change while reading
 			const mimeTypes = selectionSource.get_mimetypes();
+			const shouldSave = this.shouldSave(mimeTypes);
+
+			// Content that should not be saved is still read to set the previous clipboard item.
+			// This ensures that content copied in incognito mode is not saved to history
+			// after copying an item after exiting incognito mode.
+			const content = this.readContent(selectionSource, mimeTypes);
+			if (shouldSave) this.enqueue(content);
+		} catch (e) {
+			this.ext.logger.error(e);
+		}
+	}
+
+	/**
+	 * Reads the content and updates the previous clipboard item
+	 * @returns The content or null if there is nothing new to save
+	 */
+	private async readContent(
+		selectionSource: Meta.SelectionSource,
+		mimeTypes: readonly string[],
+	): Promise<ClipboardContent | null> {
+		try {
 			const content = await this.getContent(selectionSource, mimeTypes);
-			if (!content) return;
+			if (!content || this.destroyed) return null;
 
 			const checksum = contentChecksum(content);
-			if (!checksum) return;
+			if (!checksum) return null;
 
 			// Check duplicate
 			if (this.prevClipboard) {
 				const [type, prevChecksum] = this.prevClipboard;
 				if (type === content.type && prevChecksum === checksum) {
-					return;
+					return null;
 				}
 
 				// Do not update clipboard when clipboard ownership of a copied file is lost
 				// i.e. nautilus is closed
 				if (type === ContentType.File && content.type === ContentType.Text && prevChecksum === checksum) {
-					return;
+					return null;
 				}
 			}
 
 			this.prevClipboard = [content.type, checksum];
+			return content;
+		} catch (e) {
+			if (!this.destroyed) this.ext.logger.error(e);
+			return null;
+		}
+	}
 
-			// Check if history should be saved after setting the previous clipboard item.
-			// This ensures that content copied in incognito mode is not saved to history
-			// after copying an item after exiting incognito mode.
-			if (!this.shouldSave(mimeTypes)) return;
+	private enqueue(pendingContent: Promise<ClipboardContent | null>) {
+		this.saveQueue = this.saveQueue.then(() => this.saveContent(pendingContent));
+	}
+
+	private async saveContent(pendingContent: Promise<ClipboardContent | null>) {
+		if (this.destroyed) return;
+
+		try {
+			const timedOut = await Promise.race([
+				pendingContent.then(() => false),
+				this.wait((callback) => GLib.timeout_add(GLib.PRIORITY_DEFAULT, READ_TIMEOUT, callback)),
+			]);
+			if (this.destroyed) return;
+
+			this.cancelWait();
+			if (timedOut) {
+				// The client can be stuck, so let later copies go first
+				void pendingContent.then(() => this.enqueue(pendingContent));
+				return;
+			}
+
+			const content = await pendingContent;
+			if (!content || this.destroyed) return;
 
 			const res = await this.convertContent(content);
-			if (!res) return;
+			if (!res || this.destroyed) return;
 
 			const [type, text, metadata] = res;
 			const entry = await this.tracker.insert(type, text, metadata);
-			if (entry) {
+			if (entry && !this.destroyed) {
 				this.emit('clipboard', entry);
 			}
 		} catch (e) {
-			this.ext.logger.error(e);
+			if (!this.destroyed) this.ext.logger.error(e);
 		}
+	}
+
+	/**
+	 * Waits for a main loop source. Only used within the save queue, so there is at most one source at a time.
+	 * @returns true when the source is dispatched or false when the wait is cancelled
+	 */
+	private wait(addSource: (callback: () => boolean) => number): Promise<boolean> {
+		if (this.destroyed) return Promise.resolve(false);
+
+		return new Promise((resolve) => {
+			this.resolveWait = resolve;
+			this.waitId = addSource(() => {
+				this.waitId = -1;
+				resolve(true);
+				return GLib.SOURCE_REMOVE;
+			});
+		});
+	}
+
+	private cancelWait() {
+		if (this.waitId >= 0) GLib.source_remove(this.waitId);
+		this.waitId = -1;
+		this.resolveWait?.(false);
+		this.resolveWait = undefined;
 	}
 
 	private async getContent(
@@ -349,7 +433,7 @@ export class ClipboardManager extends GObject.Object {
 		const fileMimeType = MimeTypes.File.find((value) => mimeTypes.includes(value));
 		if (fileMimeType) {
 			const bytes = await getBytes(fileMimeType);
-			const text = this.textDecoder!.decode(bytes).trim();
+			const text = this.textDecoder?.decode(bytes).trim();
 			if (text) {
 				const files = text
 					.split('\n')
@@ -370,7 +454,7 @@ export class ClipboardManager extends GObject.Object {
 		const textMimeType = MimeTypes.Text.find((value) => mimeTypes.includes(value));
 		if (textMimeType) {
 			const bytes = await getBytes(textMimeType);
-			const text = this.textDecoder!.decode(bytes);
+			const text = this.textDecoder?.decode(bytes);
 			if (text && text.trim()) {
 				return { type: ContentType.Text, text };
 			} else {
@@ -408,10 +492,12 @@ export class ClipboardManager extends GObject.Object {
 			// Code
 			const slice = trimmed.slice(0, 10000);
 			const n = Math.max(1, slice.length / 100);
-			const highlightResult = this.ext.hljs?.highlightAuto(slice);
+			const hljs = this.ext.hljs;
+			const waitForIdle = () => this.wait((callback) => GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, callback));
+			const highlightResult = hljs && (await detectLanguage(hljs, slice, waitForIdle));
 			if (highlightResult && highlightResult.language && highlightResult.relevance / n >= 3) {
 				const id = highlightResult.language;
-				const name = this.ext.hljs?.getLanguage(id)?.name ?? id;
+				const name = hljs.getLanguage(id)?.name ?? id;
 
 				const metadata = {
 					language: { id, name: id.length < name.length - 3 ? id.charAt(0) + id.slice(1) : name },
