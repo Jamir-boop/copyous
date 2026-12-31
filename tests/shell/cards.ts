@@ -15,6 +15,7 @@ import type { ClipboardEntry, Metadata } from '../../src/lib/database/database.j
 import type * as LinkModule from '../../src/lib/misc/link.js';
 import type { CodeLabel } from '../../src/lib/ui/components/codeLabel.js';
 import type { TextInfo } from '../../src/lib/ui/components/contentInfo.js';
+import type { ImagePreview } from '../../src/lib/ui/components/contentPreview.js';
 import type { EditDialog } from '../../src/lib/ui/components/editDialog.js';
 import type * as LabelModule from '../../src/lib/ui/components/label.js';
 import type { ClipboardItem } from '../../src/lib/ui/items/clipboardItem.js';
@@ -22,6 +23,7 @@ import type { CodeItem } from '../../src/lib/ui/items/codeItem.js';
 import type { FileItem } from '../../src/lib/ui/items/fileItem.js';
 import type { FilesItem, FilesPreview } from '../../src/lib/ui/items/filesItem.js';
 import type { ImageItem } from '../../src/lib/ui/items/imageItem.js';
+import type { LinkItem } from '../../src/lib/ui/items/linkItem.js';
 import type { TextItem } from '../../src/lib/ui/items/textItem.js';
 import { waitForExtensionState } from './performance.js';
 
@@ -534,6 +536,31 @@ async function testCards(extension: CopyousExtension) {
 		extension.settings.reset('show-header');
 	}
 
+	function testLinkPreview() {
+		const card = addCard<LinkItem>(createEntry('Link', 'https://example.invalid/'));
+		const preview = card['_linkPreview'];
+		const states: number[] = [];
+		preview['_image'] = {
+			set active(active: number) {
+				states.push(active);
+			},
+		} as unknown as ImagePreview;
+		card.add_style_pseudo_class('active');
+		card.notify('active');
+		preview['_image'] = null;
+		assertEqual(states.at(-1), 4 /* active */, 'State of the link image');
+
+		// The layout depends on these
+		for (const change of [{ orientation: Clutter.Orientation.HORIZONTAL }, { topPadding: true }]) {
+			preview.get_preferred_height(200);
+			let relayouts = 0;
+			const id = preview.connect('queue-relayout', () => relayouts++);
+			Object.assign(preview, change);
+			preview.disconnect(id);
+			assertEqual(relayouts, 1, `Relayouts after a change of ${Object.keys(change)[0]}`);
+		}
+	}
+
 	await testFiles();
 	await testFileCards();
 	await testFileVisibility();
@@ -541,6 +568,7 @@ async function testCards(extension: CopyousExtension) {
 	await testImageSizes();
 	await testHighlighting();
 	testHeaderLayout();
+	testLinkPreview();
 }
 
 export async function run() {

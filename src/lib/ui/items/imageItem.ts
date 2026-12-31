@@ -13,17 +13,7 @@ import { ImagePreview, queryFileDetails } from '../components/contentPreview.js'
 import { SearchQuery } from '../searchEntry.js';
 import { ClipboardItem } from './clipboardItem.js';
 
-@registerClass({
-	Properties: {
-		'show-image-info': GObject.ParamSpec.boolean(
-			'show-image-info',
-			null,
-			null,
-			GObject.ParamFlags.READWRITE,
-			false,
-		),
-	},
-})
+@registerClass()
 export class ImageItem extends ClipboardItem {
 	private readonly imageItemSettings: ImageItemSettings;
 
@@ -72,7 +62,6 @@ export class ImageItem extends ClipboardItem {
 		if (this._showImageInfo === showImageInfo) return;
 
 		this._showImageInfo = showImageInfo;
-		this.notify('show-image-info');
 		this.configureImageInfo();
 	}
 

@@ -8,7 +8,7 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import { formatTimeSpan } from 'resource:///org/gnome/shell/misc/dateUtils.js';
 
 import { ActiveState, Tag } from '../../common/constants.js';
-import { enumParamSpec, flagsParamSpec, registerClass } from '../../common/gjs.js';
+import { flagsParamSpec, registerClass } from '../../common/gjs.js';
 import { Icon, loadIcon } from '../../common/icons.js';
 import { HeaderControlsVisibility } from '../../common/settings.js';
 
@@ -58,20 +58,9 @@ class TimeLabel extends St.Label {
 		'pinned': GObject.ParamSpec.boolean('pinned', null, null, GObject.ParamFlags.READWRITE, false),
 		'datetime': GObject.ParamSpec.boxed('datetime', null, null, GObject.ParamFlags.READWRITE, GLib.DateTime),
 		'force-delete': GObject.ParamSpec.boolean('force-delete', null, null, GObject.ParamFlags.READWRITE, true),
-		'protect-pinned': GObject.ParamSpec.boolean('protect-pinned', null, null, GObject.ParamFlags.READWRITE, true),
-		'protect-tagged': GObject.ParamSpec.boolean('protect-tagged', null, null, GObject.ParamFlags.READWRITE, true),
-		'header-visible': GObject.ParamSpec.boolean('header-visible', null, null, GObject.ParamFlags.READWRITE, true),
-		'show-title': GObject.ParamSpec.boolean('show-title', null, null, GObject.ParamFlags.READWRITE, true),
-		'controls-visibility': enumParamSpec(
-			'controls-visibility',
-			GObject.ParamFlags.READWRITE,
-			HeaderControlsVisibility,
-			HeaderControlsVisibility.Visible,
-		),
 		'tag': GObject.ParamSpec.string('tag', null, null, GObject.ParamFlags.READWRITE, ''),
 		'active': flagsParamSpec('active', GObject.ParamFlags.READWRITE, ActiveState, ActiveState.None),
 		'custom-title': GObject.ParamSpec.string('custom-title', null, null, GObject.ParamFlags.READWRITE, ''),
-		'default-title': GObject.ParamSpec.string('default-title', null, null, GObject.ParamFlags.READWRITE, ''),
 	},
 	Signals: {
 		'delete': {},
@@ -102,7 +91,8 @@ export class ClipboardItemHeader extends St.BoxLayout {
 	private readonly _deleteButton: St.Button;
 	private readonly _menuButton: St.Button;
 	private readonly _pinButton: St.Button;
-	private readonly _tagIcon: St.Bin;
+	private _tagIcon: St.Bin | null = null;
+	private readonly _extension: Extension;
 	private _clickCount: number = 0;
 	private _lastClickTime: number = 0;
 
@@ -208,13 +198,8 @@ export class ClipboardItemHeader extends St.BoxLayout {
 		});
 		this.buttons.add_child(this._pinButton);
 
-		this._tagIcon = new St.Bin({
-			style_class: 'clipboard-item-tag-button',
-			y_align: Clutter.ActorAlign.CENTER,
-			visible: false,
-			child: new St.Icon({ gicon: loadIcon(ext, Icon.Tag) }),
-		});
-		this.buttons.add_child(this._tagIcon);
+		this._tagIcon = null;
+		this._extension = ext;
 
 		// Bind properties
 		this.bind_property('pinned', this._pinButton, 'checked', GObject.BindingFlags.BIDIRECTIONAL);
@@ -260,7 +245,6 @@ export class ClipboardItemHeader extends St.BoxLayout {
 	set protectPinned(protectPinned) {
 		this._protectPinned = protectPinned;
 		this.updateHeaderControls();
-		this.notify('protect-pinned');
 	}
 
 	get protectTagged() {
@@ -270,7 +254,6 @@ export class ClipboardItemHeader extends St.BoxLayout {
 	set protectTagged(protectTagged) {
 		this._protectTagged = protectTagged;
 		this.updateHeaderControls();
-		this.notify('protect-tagged');
 	}
 
 	get headerVisible() {
@@ -281,8 +264,6 @@ export class ClipboardItemHeader extends St.BoxLayout {
 		if (this._headerVisible === headerVisible) return;
 
 		this._headerVisible = headerVisible;
-		this.notify('header-visible');
-
 		this.y_expand = !headerVisible;
 		this._headerIcon.opacity = headerVisible ? 255 : 0;
 		this._headerContent.opacity = headerVisible ? 255 : 0;
@@ -294,7 +275,6 @@ export class ClipboardItemHeader extends St.BoxLayout {
 
 	set showTitle(showTitle) {
 		this._headerTitle.visible = showTitle;
-		this.notify('show-title');
 	}
 
 	get controlsVisibility() {
@@ -304,7 +284,6 @@ export class ClipboardItemHeader extends St.BoxLayout {
 	set controlsVisibility(controlsVisibility) {
 		this._controlsVisibility = controlsVisibility;
 		this.updateHeaderControls();
-		this.notify('controls-visibility');
 	}
 
 	get tag() {
@@ -352,7 +331,6 @@ export class ClipboardItemHeader extends St.BoxLayout {
 
 		this._defaultTitle = defaultTitle;
 		this.updateTitleDisplay();
-		this.notify('default-title');
 	}
 
 	public startEditing() {
@@ -450,6 +428,15 @@ export class ClipboardItemHeader extends St.BoxLayout {
 		this._pinButton.visible = visible || this.pinned;
 		this._menuButton.visible = visible;
 		this._deleteButton.visible = visible && deleteVisible;
-		this._tagIcon.visible = this._tag !== null && !this._pinButton.visible;
+		const showTag = this._tag !== null && !this._pinButton.visible;
+		if (showTag && !this._tagIcon) {
+			this._tagIcon = new St.Bin({
+				style_class: 'clipboard-item-tag-button',
+				y_align: Clutter.ActorAlign.CENTER,
+				child: new St.Icon({ gicon: loadIcon(this._extension, Icon.Tag) }),
+			});
+			this.buttons.add_child(this._tagIcon);
+		}
+		if (this._tagIcon) this._tagIcon.visible = showTag;
 	}
 }

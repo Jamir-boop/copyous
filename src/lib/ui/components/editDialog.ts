@@ -1,6 +1,5 @@
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
-import Meta from 'gi://Meta';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
@@ -16,71 +15,6 @@ import { ItemType } from '../../common/constants.js';
 import { registerClass } from '../../common/gjs.js';
 import { Icon, loadIcon } from '../../common/icons.js';
 import { ClipboardEntry, Language } from '../../database/database.js';
-
-/** Entry with proper height for multiline text and event forwarding */
-@registerClass()
-export class Entry extends St.Entry {
-	constructor(props: Partial<St.Entry.ConstructorProps>) {
-		super(props);
-	}
-
-	override vfunc_get_preferred_height(for_width: number): [number, number] {
-		return this.clutter_text.get_preferred_height(for_width);
-	}
-
-	override vfunc_button_press_event(event: Clutter.Event): boolean {
-		if (event.get_button() === Clutter.BUTTON_PRIMARY && !this.clutter_text.has_key_focus()) {
-			this.clutter_text.grab_key_focus();
-		}
-
-		return this.clutter_text.vfunc_button_press_event(event);
-	}
-
-	override vfunc_button_release_event(event: Clutter.Event): boolean {
-		return this.clutter_text.vfunc_button_release_event(event);
-	}
-
-	override vfunc_key_press_event(event: Clutter.Event): boolean {
-		const key = event.get_key_symbol();
-		if (event.has_control_modifier()) {
-			if (key === Clutter.KEY_Home) {
-				const end = event.has_shift_modifier() ? this.clutter_text.cursor_position : 0;
-				this.clutter_text.set_selection(0, end);
-				return Clutter.EVENT_STOP;
-			}
-
-			if (key === Clutter.KEY_End) {
-				const start = event.has_shift_modifier() ? this.clutter_text.cursor_position : -1;
-				this.clutter_text.set_selection(start, -1);
-				return Clutter.EVENT_STOP;
-			}
-
-			if (key === Clutter.KEY_Tab) {
-				this.clutter_text.insert_text('\t', this.clutter_text.cursor_position);
-				return Clutter.EVENT_STOP;
-			}
-		}
-
-		return super.vfunc_key_press_event(event);
-	}
-
-	override vfunc_motion_event(event: Clutter.Event): boolean {
-		this.updateHover();
-		return this.clutter_text.vfunc_motion_event(event);
-	}
-
-	private updateHover() {
-		this.sync_hover();
-
-		const display = global.display as unknown as { set_cursor(cursor: number): void };
-		const cursor = Meta as unknown as { Cursor: { TEXT: number; DEFAULT: number } };
-		if (this.hover) {
-			display.set_cursor(cursor.Cursor.TEXT);
-		} else {
-			display.set_cursor(cursor.Cursor.DEFAULT);
-		}
-	}
-}
 
 /**
  * Work around for St.Entry not properly supporting multiline mode. Extends St.Entry to follow system theme.

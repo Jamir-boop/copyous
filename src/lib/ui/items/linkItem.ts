@@ -8,7 +8,7 @@ import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.j
 
 import type CopyousExtension from '../../../extension.js';
 import { ActiveState } from '../../common/constants.js';
-import { enumParamSpec, flagsParamSpec, registerClass } from '../../common/gjs.js';
+import { flagsParamSpec, registerClass } from '../../common/gjs.js';
 import { Icon } from '../../common/icons.js';
 import { BackgroundSize, LinkItemSettings } from '../../common/settings.js';
 import { ClipboardEntry, LinkMetadata } from '../../database/database.js';
@@ -22,22 +22,8 @@ const IMAGE_SPACING = 6;
 
 @registerClass({
 	Properties: {
-		'metadata': GObject.ParamSpec.jsobject('metadata', null, null, GObject.ParamFlags.READWRITE),
-		'show-image': GObject.ParamSpec.boolean('show-image', null, null, GObject.ParamFlags.READWRITE, false),
-		'background-size': enumParamSpec(
-			'background-size',
-			GObject.ParamFlags.READWRITE,
-			BackgroundSize,
-			BackgroundSize.Contain,
-		),
-		'orientation': enumParamSpec(
-			'orientation',
-			GObject.ParamFlags.READWRITE,
-			Clutter.Orientation,
-			Clutter.Orientation.VERTICAL,
-		),
-		'active': flagsParamSpec('active', GObject.ParamFlags.WRITABLE, ActiveState, ActiveState.None),
-		'top-padding': GObject.ParamSpec.boolean('top-padding', null, null, GObject.ParamFlags.WRITABLE, false),
+		metadata: GObject.ParamSpec.jsobject('metadata', null, null, GObject.ParamFlags.READWRITE),
+		active: flagsParamSpec('active', GObject.ParamFlags.WRITABLE, ActiveState, ActiveState.None),
 	},
 })
 export class LinkPreview extends St.Widget {
@@ -112,7 +98,6 @@ export class LinkPreview extends St.Widget {
 		if (this._showImage === showImage) return;
 		this._showImage = showImage;
 		this.configureMetadata();
-		this.notify('show-image');
 	}
 
 	get backgroundSize(): BackgroundSize {
@@ -123,7 +108,6 @@ export class LinkPreview extends St.Widget {
 		if (this._backgroundSize === backgroundSize) return;
 		this._backgroundSize = backgroundSize;
 		if (this._image) this._image.backgroundSize = backgroundSize;
-		this.notify('background-size');
 	}
 
 	get orientation(): Clutter.Orientation {
@@ -133,18 +117,17 @@ export class LinkPreview extends St.Widget {
 	set orientation(orientation: Clutter.Orientation) {
 		if (this._orientation === orientation) return;
 		this._orientation = orientation;
-		this.notify('orientation');
+		this.queue_relayout();
 	}
 
 	set active(active: ActiveState) {
 		if (this._image) this._image.active = active;
-		this.notify('active');
 	}
 
 	set topPadding(topPadding: boolean) {
 		if (this._topPadding === topPadding) return;
 		this._topPadding = topPadding;
-		this.notify('top-padding');
+		this.queue_relayout();
 	}
 
 	private configureMetadata() {

@@ -308,29 +308,38 @@ export class ImagePreview extends ContentPreview {
 @registerClass()
 export class ThumbnailPreview extends ImagePreview {}
 
-@registerClass({
-	Properties: {
-		'syntax-highlighting': GObject.ParamSpec.boolean(
-			'syntax-highlighting',
-			null,
-			null,
-			GObject.ParamFlags.READWRITE,
-			true,
-		),
-		'show-line-numbers': GObject.ParamSpec.boolean(
-			'show-line-numbers',
-			null,
-			null,
-			GObject.ParamFlags.READWRITE,
-			true,
-		),
-		'tab-width': GObject.ParamSpec.int('tab-width', null, null, GObject.ParamFlags.READWRITE, 1, 8, 4),
-	},
-})
+@registerClass()
 export class TextPreview extends ContentPreview {
-	declare syntaxHighlighting: boolean;
-	declare showLineNumbers: boolean;
-	declare tabWidth: number;
+	private _syntaxHighlighting: boolean = true;
+	private _showLineNumbers: boolean = true;
+	private _tabWidth: number = 4;
+
+	get syntaxHighlighting() {
+		return this._syntaxHighlighting;
+	}
+
+	set syntaxHighlighting(syntaxHighlighting: boolean) {
+		this._syntaxHighlighting = syntaxHighlighting;
+		(this.first_child as CodeLabel).syntaxHighlighting = syntaxHighlighting;
+	}
+
+	get showLineNumbers() {
+		return this._showLineNumbers;
+	}
+
+	set showLineNumbers(showLineNumbers: boolean) {
+		this._showLineNumbers = showLineNumbers;
+		(this.first_child as CodeLabel).showLineNumbers = showLineNumbers;
+	}
+
+	get tabWidth() {
+		return this._tabWidth;
+	}
+
+	set tabWidth(tabWidth: number) {
+		this._tabWidth = tabWidth;
+		(this.first_child as CodeLabel).tabWidth = tabWidth;
+	}
 
 	constructor(ext: CopyousExtension, text: string, language?: string) {
 		super();
@@ -341,10 +350,6 @@ export class TextPreview extends ContentPreview {
 		if (language) props.language = { id: language, name: language };
 		const label = new CodeLabel(ext, props, true);
 		this.add_child(label);
-
-		this.bind_property('syntax-highlighting', label, 'syntax-highlighting', GObject.BindingFlags.DEFAULT);
-		this.bind_property('show-line-numbers', label, 'show-line-numbers', GObject.BindingFlags.DEFAULT);
-		this.bind_property('tab-width', label, 'tab-width', GObject.BindingFlags.DEFAULT);
 	}
 }
 
