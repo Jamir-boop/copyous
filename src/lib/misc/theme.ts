@@ -30,6 +30,7 @@ export class ThemeManager extends GObject.Object {
 	private readonly _settings: St.Settings;
 
 	private _stylesheet: Gio.File | null = null;
+	private _cancellable = new Gio.Cancellable();
 	private _colorScheme: CustomColorScheme = CustomColorScheme.Dark;
 
 	constructor(private ext: CopyousExtension) {
@@ -77,6 +78,7 @@ export class ThemeManager extends GObject.Object {
 	}
 
 	destroy() {
+		this._cancellable.cancel();
 		if (this._stylesheet) this.theme.unload_stylesheet(this._stylesheet);
 		this._stylesheet = null;
 		Gio.resources_unregister(this._resource);
@@ -93,6 +95,10 @@ export class ThemeManager extends GObject.Object {
 	}
 
 	private async updateTheme() {
+		// Only the last update may load a stylesheet
+		this._cancellable.cancel();
+		const cancellable = (this._cancellable = new Gio.Cancellable());
+
 		let theme = this._themeSettings.get_enum('theme');
 
 		this.colorScheme = (() => {
@@ -124,8 +130,8 @@ export class ThemeManager extends GObject.Object {
 				}),
 			) as Record<keyof typeof DefaultColors, string>;
 
-			const success = await this.loadCustomTheme(colors);
-			if (success) return;
+			const success = await this.loadCustomTheme(colors, cancellable);
+			if (success || cancellable.is_cancelled()) return;
 
 			theme = Theme.Default;
 		}
@@ -133,8 +139,8 @@ export class ThemeManager extends GObject.Object {
 		// Automatic theme
 		if (theme === Theme.Auto) {
 			const colors = this.detectThemeColors();
-			const success = await this.loadCustomTheme(colors);
-			if (success) return;
+			const success = await this.loadCustomTheme(colors, cancellable);
+			if (success || cancellable.is_cancelled()) return;
 
 			theme = Theme.Default;
 		}
@@ -156,14 +162,17 @@ export class ThemeManager extends GObject.Object {
 		}
 	}
 
-	private async loadCustomTheme(colors: Record<keyof typeof DefaultColors, string>): Promise<boolean> {
+	private async loadCustomTheme(
+		colors: Record<keyof typeof DefaultColors, string>,
+		cancellable: Gio.Cancellable,
+	): Promise<boolean> {
 		const colorScheme = (['dark', 'light', 'high-contrast'] as const)[this.colorScheme];
 
 		try {
 			// Load template
 			const uri = `resource:///org/gnome/shell/extensions/copyous/css/template-${colorScheme}.css`;
 			const template = Gio.File.new_for_uri(uri);
-			const [contents] = await template.load_contents_async(null);
+			const [contents] = await template.load_contents_async(cancellable);
 			const text = new TextDecoder().decode(contents);
 
 			// Fill template
@@ -178,7 +187,14 @@ export class ThemeManager extends GObject.Object {
 			const stylesheet = path.get_child('custom-theme.css');
 
 			const bytes = new TextEncoder().encode(css);
-			await stylesheet.replace_contents_async(bytes, null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, null);
+			await stylesheet.replace_contents_async(
+				bytes,
+				null,
+				false,
+				Gio.FileCreateFlags.REPLACE_DESTINATION,
+				cancellable,
+			);
+			if (cancellable.is_cancelled()) return false;
 
 			// Load theme
 			if (this._stylesheet) this.theme.unload_stylesheet(this._stylesheet);
@@ -186,7 +202,7 @@ export class ThemeManager extends GObject.Object {
 			this._stylesheet = stylesheet;
 			return true;
 		} catch (err) {
-			this.ext.logger.error(err);
+			if (!cancellable.is_cancelled()) this.ext.logger.error(err);
 			return false;
 		}
 	}
