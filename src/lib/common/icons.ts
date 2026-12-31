@@ -49,11 +49,14 @@ export const Icon = {
 
 export type Icon = (typeof Icon)[keyof typeof Icon];
 
+const icons = new Map<string, Gio.Icon>();
+
 export function loadIcon(ext: Extension, icon: Icon): Gio.Icon {
+	const cached = icons.get(icon);
+	if (cached) return cached;
+
 	const file = Gio.file_new_for_path(`${ext.path}/icons/hicolor/scalable/actions/${icon}.svg`);
-	if (file.query_exists(null)) {
-		return Gio.Icon.new_for_string(file.get_path()!);
-	} else {
-		return Gio.Icon.new_for_string(icon);
-	}
+	const gicon = Gio.Icon.new_for_string(file.query_exists(null) ? file.get_path()! : icon);
+	icons.set(icon, gicon);
+	return gicon;
 }
