@@ -7,7 +7,7 @@ import { ConsoleLike, Extension } from 'resource:///org/gnome/shell/extensions/e
 import type { HLJSApi } from 'highlight.js';
 import type { LanguageFn } from 'highlight.js';
 
-import { getDataPath, getHljsLanguages, getHljsPath } from './lib/common/constants.js';
+import { getDataPath, getHljsPath } from './lib/common/constants.js';
 import { DbusService } from './lib/common/dbus.js';
 import { ClipboardHistory, CopyousSettings, migrateSettings } from './lib/common/settings.js';
 import { SoundManager, tryCreateSoundManager } from './lib/common/sound.js';
@@ -21,6 +21,10 @@ import { ThemeManager } from './lib/misc/theme.js';
 import { ClipboardDialog } from './lib/ui/clipboardDialog.js';
 import { ClipboardIndicator } from './lib/ui/indicator.js';
 
+Gio._promisify(Gio.File.prototype, 'enumerate_children_async');
+
+const LanguageExtension = '.min.js';
+
 export default class CopyousExtension extends Extension {
 	public settings!: CopyousSettings;
 	public logger!: ConsoleLike;
@@ -29,7 +33,7 @@ export default class CopyousExtension extends Extension {
 
 	public hljs: HLJSApi | null | undefined;
 	private hljsMonitor: Gio.FileMonitor | undefined;
-	private hljsLanguages: Map<string, boolean> | undefined;
+	private hljsLanguages: Set<string> | undefined;
 	private hljsCallbacks: Set<() => void> | undefined;
 
 	public themeManager: ThemeManager | undefined;
@@ -221,7 +225,7 @@ export default class CopyousExtension extends Extension {
 	}
 
 	private async loadHljsLanguages() {
-		this.hljsLanguages ??= new Map<string, boolean>();
+		this.hljsLanguages ??= new Set();
 
 		if (!this.hljsMonitor) {
 			const path = getDataPath(this).get_child('languages');
@@ -240,30 +244,58 @@ export default class CopyousExtension extends Extension {
 			);
 		}
 
-		const languages = getHljsLanguages(this);
+		// Prefer the languages of a system install
+		const files = new Map([
+			...(await this.listLanguageFiles(getDataPath(this).get_child('languages'))),
+			...(await this.listLanguageFiles(this.dir.get_child('languages'))),
+		]);
+
+		for (const name of this.hljsLanguages ?? []) {
+			if (files.has(name)) continue;
+
+			this.hljs?.unregisterLanguage(name);
+			this.hljsLanguages?.delete(name);
+		}
+
 		await Promise.all(
-			languages.map(async ([name, _language, _hash, path]) => {
-				const enabled = this.hljsLanguages?.get(name) ?? false;
-
-				if (!path.query_exists(null)) {
-					if (enabled) {
-						this.hljs?.unregisterLanguage(name);
-						this.hljsLanguages?.set(name, false);
-					}
-					return;
-				}
-
-				if (enabled) return;
+			[...files].map(async ([name, file]) => {
+				if (this.hljsLanguages?.has(name)) return;
 
 				try {
-					const language = (await import(path.get_uri())) as { default: LanguageFn };
+					const language = (await import(file.get_uri())) as { default: LanguageFn };
 					this.hljs?.registerLanguage(name, language.default);
-					this.hljsLanguages?.set(name, true);
+					this.hljsLanguages?.add(name);
 				} catch {
 					this.logger.error(`Failed to register language "${name}"`);
 				}
 			}),
 		);
+	}
+
+	/** Lists the highlight.js languages in a folder by name */
+	private async listLanguageFiles(folder: Gio.File): Promise<[string, Gio.File][]> {
+		const files: [string, Gio.File][] = [];
+		try {
+			const enumerator = await folder.enumerate_children_async(
+				Gio.FILE_ATTRIBUTE_STANDARD_NAME,
+				Gio.FileQueryInfoFlags.NONE,
+				GLib.PRIORITY_DEFAULT,
+				null,
+			);
+			for await (const info of enumerator) {
+				const name = info.get_name();
+				if (name.endsWith(LanguageExtension)) {
+					files.push([name.slice(0, -LanguageExtension.length), enumerator.get_child(info)]);
+				}
+			}
+		} catch (err) {
+			// The folder does not exist until a language is installed
+			if (!(err instanceof GLib.Error && err.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))) {
+				this.logger.error('Failed to list the highlight.js languages', err);
+			}
+		}
+
+		return files;
 	}
 
 	public connectHljsInit(fn: () => void, actor: Clutter.Actor) {

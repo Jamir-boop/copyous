@@ -39,6 +39,17 @@ export async function waitForExtensionState(): Promise<CopyousExtension> {
 	throw new Error(`Timed out waiting for ${UUID}`);
 }
 
+export async function waitFor(condition: () => boolean, message: string) {
+	for (let i = 0; i < 500; i++) {
+		if (condition()) return;
+
+		// eslint-disable-next-line no-await-in-loop
+		await Scripting.sleep(20);
+	}
+
+	throw new Error(`Timed out: ${message}`);
+}
+
 export async function run() {
 	Scripting.defineScriptEvent('copyousOpenStart', 'Starting to open copyous');
 	Scripting.defineScriptEvent('copyousOpenDone', 'Copyous finished opening');

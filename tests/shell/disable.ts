@@ -1,16 +1,41 @@
+import GLib from 'gi://GLib';
+import Gio from 'gi://Gio';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
 import type CopyousExtension from '../../src/extension.js';
-import { waitForExtensionState } from './performance.js';
+import { waitFor, waitForExtensionState } from './performance.js';
 
 export const METRICS = {};
 
 const THEME_CUSTOM = 2;
 
 /* eslint-disable no-await-in-loop */
+
+async function testLanguages(extension: CopyousExtension) {
+	const folder = Gio.File.new_build_filenamev([GLib.get_user_data_dir(), extension.uuid, 'languages']);
+	const file = folder.get_child('copyous-test.min.js');
+	const contents = new TextEncoder().encode(`export default () => ({ name: 'Copyous Test' });`);
+	const isLoaded = () => extension.hljs?.getLanguage('copyous-test') !== undefined;
+
+	await waitFor(() => extension.hljs !== undefined, 'highlight.js was not loaded');
+	if (!folder.query_exists(null)) folder.make_directory_with_parents(null);
+	try {
+		file.replace_contents(contents, null, false, Gio.FileCreateFlags.NONE, null);
+		await waitFor(isLoaded, 'An installed language was not loaded');
+
+		// Loaded again after unlocking the screen
+		extension.disable();
+		extension.enable();
+		await waitFor(() => extension['hljsLanguages']?.has('copyous-test') ?? false, 'The language was not found again');
+	} finally {
+		file.delete(null);
+	}
+
+	await waitFor(() => !isLoaded(), 'A deleted language is still loaded');
+}
 
 async function testDisable(extension: CopyousExtension) {
 	const context = St.ThemeContext.get_for_stage(Shell.Global.get().stage);
@@ -50,6 +75,7 @@ export async function run() {
 	const extension = await waitForExtensionState();
 
 	try {
+		await testLanguages(extension);
 		await testDisable(extension);
 	} finally {
 		extension.enable();
