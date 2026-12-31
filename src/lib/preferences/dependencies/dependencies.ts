@@ -8,17 +8,11 @@ import Soup from 'gi://Soup?version=3.0';
 import { ExtensionPreferences, gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 import Preferences from '../../../prefs.js';
-import {
-	HljsSha512,
-	HljsUrls,
-	UserAgent,
-	getDataPath,
-	getHljsLanguageUrls,
-	getHljsPath,
-} from '../../common/constants.js';
+import { UserAgent, getDataPath, getHljsPath } from '../../common/constants.js';
 import { registerClass } from '../../common/gjs.js';
 import { Icon } from '../../common/icons.js';
 import { CopyousSettings } from '../../common/settings.js';
+import { HljsSha512, HljsUrls, getHljsLanguageUrls } from './hljsLanguages.js';
 
 export async function checkGda(prefs: ExtensionPreferences): Promise<boolean> {
 	try {

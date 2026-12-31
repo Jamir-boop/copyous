@@ -8,10 +8,11 @@ import { ExtensionPreferences, gettext as _ } from 'resource:///org/gnome/Shell/
 
 import type { HLJSApi } from 'highlight.js';
 
-import { getHljsLanguages, getHljsPath } from '../../common/constants.js';
+import { getHljsPath } from '../../common/constants.js';
 import { registerClass } from '../../common/gjs.js';
 import { Icon } from '../../common/icons.js';
 import { downloadHljsLanguage } from './dependencies.js';
+import { getHljsLanguages } from './hljsLanguages.js';
 
 @registerClass({
 	Properties: {
