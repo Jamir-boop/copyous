@@ -333,101 +333,75 @@ async function createTextPreview(
  * @param file The file to get the thumbnail for
  * @returns The thumbnail or null if no thumbnail was found
  */
-async function tryGetThumbnail(file: Gio.File): Promise<Gio.File | null> {
-	const uri = file.get_uri();
-	const md5 = GLib.compute_checksum_for_string(GLib.ChecksumType.MD5, uri, uri.length);
+export interface FileDetails {
+	fileType: FileType;
+	contentType: string | null;
+	thumbnail: Gio.File | null;
+	size: number;
+	width?: number;
+	height?: number;
+}
 
-	const homeDir = GLib.get_home_dir();
-	const thumbnailDir = Gio.File.new_build_filenamev([homeDir, '.cache', 'thumbnails']);
-
+/**
+ * Reads the type, content type, size and thumbnail path of a file in one query
+ * @param file The file to query
+ */
+export async function queryFileDetails(file: Gio.File, cancellable: Gio.Cancellable): Promise<FileDetails | null> {
 	try {
-		const enumerator = await thumbnailDir.enumerate_children_async(
-			'standard::*',
+		const info = await file.query_info_async(
+			'standard::type,standard::size,standard::content-type,thumbnail::path',
 			Gio.FileQueryInfoFlags.NONE,
 			GLib.PRIORITY_DEFAULT,
-			null,
+			cancellable,
 		);
-		for await (const f of enumerator) {
-			if (f.get_file_type() !== Gio.FileType.DIRECTORY) continue;
 
-			const thumbnailFile = thumbnailDir.get_child(f.get_name()).get_child(`${md5}.png`);
-			if (thumbnailFile.query_exists(null)) {
-				return thumbnailFile;
+		const type = info.get_file_type();
+		if (type === Gio.FileType.DIRECTORY) {
+			return { fileType: FileType.Directory, contentType: null, thumbnail: null, size: 0 };
+		}
+		if (type !== Gio.FileType.REGULAR) {
+			return { fileType: FileType.Unknown, contentType: null, thumbnail: null, size: 0 };
+		}
+
+		let contentType = info.get_content_type();
+		if (contentType === null) {
+			try {
+				const stream = await file.read_async(GLib.PRIORITY_DEFAULT, cancellable);
+				const data = await stream.read_bytes_async(64, GLib.PRIORITY_DEFAULT, cancellable);
+				contentType = Gio.content_type_guess(file.get_path(), data.toArray())[0];
+			} catch {
+				contentType = null;
 			}
 		}
+
+		const thumbnailPath = info.get_attribute_byte_string('thumbnail::path');
+		const thumbnail = thumbnailPath ? Gio.File.new_for_path(thumbnailPath) : null;
+
+		let fileType: FileType = FileType.Unknown;
+		if (contentType) {
+			// Check image before text since svg is also classified as text/plain
+			if (Gio.content_type_is_a(contentType, 'image/*')) fileType = FileType.Image;
+			else if (Gio.content_type_is_a(contentType, 'audio/*')) fileType = FileType.Audio;
+			else if (Gio.content_type_is_a(contentType, 'video/*')) fileType = FileType.Video;
+			else if (Gio.content_type_is_a(contentType, 'text/plain')) fileType = FileType.Text;
+		}
+
+		const details: FileDetails = { fileType, contentType, thumbnail, size: info.get_size() };
+		if (fileType === FileType.Image) {
+			try {
+				const [width, height] = getImageSize(file);
+				details.width = width;
+				details.height = height;
+			} catch {
+				// The size stays unknown
+			}
+		}
+		return details;
 	} catch {
 		return null;
 	}
-
-	return null;
 }
 
-/**
- * Gets the content type of a file
- * @param file The file to guess the content type of
- * @returns The content type or null if no content type was found
- */
-async function getContentType(file: Gio.File): Promise<string | null> {
-	const info = await file.query_info_async(
-		'standard::content-type',
-		Gio.FileQueryInfoFlags.NONE,
-		GLib.PRIORITY_DEFAULT,
-		null,
-	);
-	const contentType = info.get_content_type();
-	if (contentType !== null) {
-		return contentType;
-	}
-
-	let data: GLib.Bytes;
-	try {
-		const stream = await file.read_async(GLib.PRIORITY_DEFAULT, null);
-		data = await stream.read_bytes_async(64, GLib.PRIORITY_DEFAULT, null);
-	} catch {
-		return null;
-	}
-
-	return Gio.content_type_guess(file.get_path(), data.toArray())[0];
-}
-
-/**
- * Gets the file type for a file
- * @param file The file to find the file type for
- * @returns The file type and a Gio.File if a thumbnail was found for the file
- */
-export async function getFileType(file: Gio.File): Promise<[FileType, Gio.File | null]> {
-	if (!file.query_exists(null)) return [FileType.Unknown, null];
-
-	const fileType = file.query_file_type(Gio.FileQueryInfoFlags.NONE, null);
-	if (fileType === Gio.FileType.DIRECTORY) return [FileType.Directory, null];
-
-	if (fileType !== Gio.FileType.REGULAR) return [FileType.Unknown, null];
-
-	// First check if the file has thumbnail
-	const thumbnail = await tryGetThumbnail(file);
-
-	// Then check if the file has any of the allowed types
-	const contentType = await getContentType(file);
-	if (!contentType) return [FileType.Unknown, thumbnail];
-
-	// Check image before text since svg is also classified as text/plain
-	if (Gio.content_type_is_a(contentType, 'image/*')) return [FileType.Image, thumbnail];
-	if (Gio.content_type_is_a(contentType, 'audio/*')) return [FileType.Audio, thumbnail];
-	if (Gio.content_type_is_a(contentType, 'video/*')) return [FileType.Video, thumbnail];
-	if (Gio.content_type_is_a(contentType, 'text/plain')) return [FileType.Text, thumbnail];
-
-	return [FileType.Unknown, thumbnail];
-}
-
-/**
- * Try to create a file preview for a file type
- * @param ext The extension
- * @param file The file to create a preview for
- * @param fileType The type of the file
- * @param thumbnail The thumbnail of the file if it exists
- * @param cancellable The cancellable
- * @returns the created file preview or null if either the file preview could not be created or if it is not allowed
- */
 export async function tryCreateFilePreview(
 	ext: CopyousExtension,
 	file: Gio.File,
@@ -448,7 +422,7 @@ export async function tryCreateFilePreview(
 				return allowedTypes & FilePreviewType.Image ? new ImagePreview(ext, file) : null;
 		}
 
-		return thumbnail && allowedTypes & FilePreviewType.Thumbnail ? new ThumbnailPreview(ext, file) : null;
+		return thumbnail && allowedTypes & FilePreviewType.Thumbnail ? new ThumbnailPreview(ext, thumbnail) : null;
 	} catch (error) {
 		if (!cancellable?.is_cancelled()) ext.logger.error(error);
 		return null;

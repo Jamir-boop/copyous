@@ -1,6 +1,5 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
-import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
 import St from 'gi://St';
 
@@ -10,7 +9,7 @@ import type CopyousExtension from '../../../extension.js';
 import { registerClass } from '../../common/gjs.js';
 import { Icon, loadIcon } from '../../common/icons.js';
 import { TextCountMode } from '../../common/settings.js';
-import { FileType } from './contentPreview.js';
+import { FileDetails, FileType } from './contentPreview.js';
 
 function formatBytes(bytes: number): [string, string] {
 	const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
@@ -241,15 +240,6 @@ export async function tryCreateDirectoryFileInfo(ext: Extension, file: Gio.File)
 	}
 }
 
-export function tryCreateImageInfo(file: Gio.File, size: number): ImageInfo | null {
-	try {
-		const [, width, height] = GdkPixbuf.Pixbuf.get_file_info(file.get_path()!);
-		return new ImageInfo(size, width, height);
-	} catch {
-		return null;
-	}
-}
-
 export async function tryCreateMediaFileInfo(
 	ext: CopyousExtension,
 	file: Gio.File,
@@ -270,37 +260,30 @@ export async function tryCreateMediaFileInfo(
 export async function createFileInfo(
 	ext: CopyousExtension,
 	file: Gio.File,
-	fileType: FileType,
+	details: FileDetails | null,
 	cancellable: Gio.Cancellable,
 ): Promise<FileInfo> {
 	try {
-		if (!file.query_exists(null)) {
-			return new MissingFileInfo(ext);
-		}
-
-		const info = await file.query_info_async(
-			Gio.FILE_ATTRIBUTE_STANDARD_SIZE,
-			Gio.FileQueryInfoFlags.NONE,
-			GLib.PRIORITY_DEFAULT,
-			null,
-		);
-		const size = info.get_size();
+		if (details === null) return new MissingFileInfo(ext);
 
 		let fileInfo: FileInfo | null = null;
-		switch (fileType) {
+		switch (details.fileType) {
 			case FileType.Directory:
 				fileInfo = await tryCreateDirectoryFileInfo(ext, file);
 				break;
 			case FileType.Image:
-				fileInfo = tryCreateImageInfo(file, size);
+				fileInfo =
+					details.width !== undefined && details.height !== undefined
+						? new ImageInfo(details.size, details.width, details.height)
+						: null;
 				break;
 			case FileType.Audio:
 			case FileType.Video:
-				fileInfo = await tryCreateMediaFileInfo(ext, file, size, cancellable);
+				fileInfo = await tryCreateMediaFileInfo(ext, file, details.size, cancellable);
 				break;
 		}
 
-		return fileInfo ?? new FileInfo(size);
+		return fileInfo ?? new FileInfo(details.size);
 	} catch {
 		return new ErrorFileInfo(ext);
 	}

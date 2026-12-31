@@ -18,6 +18,7 @@ import type { ClipboardItem } from '../../src/lib/ui/items/clipboardItem.js';
 import type { CodeItem } from '../../src/lib/ui/items/codeItem.js';
 import type { FileItem } from '../../src/lib/ui/items/fileItem.js';
 import type { FilesItem, FilesPreview } from '../../src/lib/ui/items/filesItem.js';
+import type { ImageItem } from '../../src/lib/ui/items/imageItem.js';
 import type { TextItem } from '../../src/lib/ui/items/textItem.js';
 import { waitForExtensionState } from './performance.js';
 
@@ -345,7 +346,104 @@ async function testCards(extension: CopyousExtension) {
 	}
 
 	await testLanguageDetection();
+	async function testFileCards() {
+		const home = GLib.get_home_dir();
+		const textFile = writeFile('example.txt', 'a < b\n');
+		const image = writeFile(
+			'example.png',
+			new Uint8Array([
+				0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0,
+				0, 1, 8, 2, 0, 0, 0, 0x90, 0x77, 0x53, 0xde, 0, 0, 0, 12, 0x49, 0x44, 0x41, 0x54, 8, 0xd7, 0x63, 0xf8,
+				0xcf, 0xc0, 0, 0, 3, 1, 1, 0, 0x18, 0xdd, 0x8d, 0xb4, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42,
+				0x60, 0x82,
+			]),
+		);
+		const missing = `file://${home}/missing-file.txt`;
+		const settings = extension.settings.get_child('file-item') as Gio.Settings;
+
+		const queries: string[] = [];
+		const prototype = Object.getPrototypeOf(Gio.File.new_for_uri(textFile)) as {
+			query_info_async(attributes: string, ...args: unknown[]): unknown;
+		};
+		const query = prototype.query_info_async;
+		prototype.query_info_async = function (attributes, ...args) {
+			queries.push(attributes);
+			return query.call(this, attributes, ...args);
+		};
+
+		const card = addCard<FileItem>(createEntry('File', textFile));
+		await Scripting.sleep(300);
+		assert(card['_fileInfo'] === undefined, 'The file info is created while the preview hides it');
+		assertEqual(queries.length, 1, 'File queries');
+		assert(queries[0]!.includes('standard::content-type'), 'The query does not ask for the content type');
+		assert(queries[0]!.includes('thumbnail::path'), 'The query does not ask for the thumbnail');
+
+		settings.set_enum('file-preview-visibility', 3 /* preview and info */);
+		await waitFor(() => !!card['_fileInfo'], 'the file info was not created');
+		assertEqual(queries.length, 1, 'File queries after showing the info');
+		assertEqual(
+			card['_fileInfo']!.left.get_first_child()!
+				.get_children()
+				.map((child: St.Label) => child.text)
+				.join(' '),
+			'6 B',
+			'File size',
+		);
+
+		const imageCard = addCard<ImageItem>(createEntry('Image', image));
+		extension.settings.get_child('image-item').set_boolean('show-image-info', true);
+		await waitFor(() => !!imageCard['_imageInfo'], 'the image info was not created');
+		const labels = imageCard['_imageInfo']!.get_children()
+			.flatMap((child: St.Widget) => child.get_children())
+			.flatMap((child: St.Widget) => child.get_children());
+		const info = labels.map((label: St.Label) => label.text).join(' ');
+		assert(info.includes('1×1'), `The image size is not shown: ${JSON.stringify(info)}`);
+
+		const missingCard = addCard<FileItem>(createEntry('File', missing));
+		await waitFor(() => !!missingCard['_fileInfo'], 'the missing file has no info');
+		assertEqual(missingCard['_fileInfo']!.left.get_children().at(-1)!.text, 'Missing File', 'Missing file');
+
+		prototype.query_info_async = query;
+		settings.reset('file-preview-visibility');
+		extension.settings.get_child('image-item').reset('show-image-info');
+	}
+
+	async function testFileVisibility() {
+		const settings = extension.settings.get_child('file-item') as Gio.Settings;
+		const text = writeFile('preview.txt', 'hello preview\n');
+		const binary = writeFile('data.bin', new Uint8Array([0, 1, 2, 3, 4]));
+
+		// Whether the preview and the info are visible for every value of the setting
+		for (const [name, uri, expected] of [
+			['text', text, ['10', '01', '10', '11', '00']],
+			['binary', binary, ['00', '01', '01', '01', '00']],
+		] as const) {
+			settings.reset('file-preview-visibility');
+			const card = addCard<FileItem>(createEntry('File', uri));
+			const state = () => `${+!!card['_filePreview']?.visible}${+!!card['_fileInfo']?.visible}`;
+			for (const value of [2, 0, 1, 2, 3, 4, 2]) {
+				settings.set_enum('file-preview-visibility', value);
+				// eslint-disable-next-line no-await-in-loop
+				await waitFor(
+					() => state() === expected[value],
+					`the ${name} file shows ${state()} with visibility ${value}`,
+				);
+			}
+		}
+
+		// Changes that come faster than the file is read
+		const card = addCard<FileItem>(createEntry('File', text));
+		for (const value of [3, 1, 3, 0, 3]) settings.set_enum('file-preview-visibility', value);
+		await waitFor(
+			() => card['_content'].get_n_children() === 3,
+			'the fast changes did not leave the preview and the info',
+		);
+		settings.reset('file-preview-visibility');
+	}
+
 	await testFiles();
+	await testFileCards();
+	await testFileVisibility();
 }
 
 export async function run() {

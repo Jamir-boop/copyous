@@ -16,11 +16,12 @@ import { ClipboardEntry } from '../../database/database.js';
 import { ContentInfo, createFileInfo } from '../components/contentInfo.js';
 import {
 	ContentPreview,
+	FileDetails,
 	FileType,
 	ImagePreview,
 	TextPreview,
 	ThumbnailPreview,
-	getFileType,
+	queryFileDetails,
 	tryCreateFilePreview,
 } from '../components/contentPreview.js';
 import { SearchQuery } from '../searchEntry.js';
@@ -56,12 +57,12 @@ export class FileItem extends ClipboardItem {
 	private _filePreviewExclusionRegex: RegExp | null = null;
 
 	private readonly _file: St.Label;
-	private _fileType?: FileType;
-	private _thumbnail?: Gio.File | null;
+	private _fileDetails?: FileDetails | null;
 	private _filePreview?: ContentPreview | null;
 	private _fileInfo?: ContentInfo;
 
 	private readonly _cancellable: Gio.Cancellable = new Gio.Cancellable();
+	private _update: Promise<void> = Promise.resolve();
 
 	constructor(ext: CopyousExtension, entry: ClipboardEntry) {
 		super(ext, entry, Icon.File, _('File'));
@@ -81,9 +82,13 @@ export class FileItem extends ClipboardItem {
 		this._content.add_child(this._file);
 
 		// Bind properties
-		this.fileItemSettings.connectObject('changed', this.updateFilePreview.bind(this), this);
+		// One update at a time, since two updates would both add a preview
 		const logger = this.ext.logger;
-		this.updateFilePreview().catch(logger.error.bind(logger));
+		const update = () => {
+			this._update = this._update.then(() => this.updateFilePreview()).catch(logger.error.bind(logger));
+		};
+		this.fileItemSettings.connectObject('changed', update, this);
+		update();
 	}
 
 	public override search(query: SearchQuery): void {
@@ -108,8 +113,19 @@ export class FileItem extends ClipboardItem {
 			this._filePreviewExclusionRegex = null;
 		}
 
-		await this.configureFilePreview();
-		await this.configureFileInfo();
+		if (this._fileDetails === undefined && this._filePreviewVisibility !== FilePreviewVisibility.Hidden) {
+			this._fileDetails = await queryFileDetails(Gio.File.new_for_uri(this.entry.content), this._cancellable);
+			if (this._cancellable.is_cancelled()) return;
+		}
+
+		if (this._filePreviewVisibility !== FilePreviewVisibility.FileInfoOnly) await this.configureFilePreview();
+
+		const previewVisible = this._filePreview != null && this.showFilePreview();
+		const showInfo =
+			this._filePreviewVisibility === FilePreviewVisibility.FileInfoOnly ||
+			this._filePreviewVisibility === FilePreviewVisibility.FilePreviewAndFileInfo ||
+			(this._filePreviewVisibility === FilePreviewVisibility.FilePreviewOrFileInfo && !previewVisible);
+		if (showInfo) await this.configureFileInfo();
 		this.configureVisibility();
 	}
 
@@ -129,12 +145,12 @@ export class FileItem extends ClipboardItem {
 			} else if (this._filePreview instanceof ImagePreview) {
 				if ((this._filePreviewTypes & FilePreviewType.Image) === 0) return false;
 			}
-		} else if (this._fileType !== undefined) {
-			if (this._fileType === FileType.Text) {
+		} else if (this._fileDetails) {
+			if (this._fileDetails.fileType === FileType.Text) {
 				if ((this._filePreviewTypes & FilePreviewType.Text) === 0) return false;
-			} else if (this._fileType === FileType.Image) {
+			} else if (this._fileDetails.fileType === FileType.Image) {
 				if ((this._filePreviewTypes & FilePreviewType.Image) === 0) return false;
-			} else if (this._thumbnail != null) {
+			} else if (this._fileDetails.thumbnail != null) {
 				if ((this._filePreviewTypes & FilePreviewType.Thumbnail) === 0) return false;
 			}
 		}
@@ -145,17 +161,14 @@ export class FileItem extends ClipboardItem {
 	private async configureFilePreview() {
 		if (this._cancellable.is_cancelled()) return;
 		if (this._filePreview == null && this.showFilePreview()) {
-			const file = Gio.File.new_for_uri(this.entry.content);
-			if (this._fileType === undefined || this._thumbnail === undefined) {
-				[this._fileType, this._thumbnail] = await getFileType(file);
-				if (this._cancellable.is_cancelled()) return;
-			}
+			const details = this._fileDetails;
+			if (!details) return;
 
 			const preview = await tryCreateFilePreview(
 				this.ext,
-				file,
-				this._fileType,
-				this._thumbnail,
+				Gio.File.new_for_uri(this.entry.content),
+				details.fileType,
+				details.thumbnail,
 				this._cancellable,
 			);
 			if (this._cancellable.is_cancelled()) {
@@ -194,13 +207,12 @@ export class FileItem extends ClipboardItem {
 			this._filePreviewVisibility !== FilePreviewVisibility.Hidden &&
 			this._filePreviewVisibility !== FilePreviewVisibility.FilePreviewOnly
 		) {
-			const file = Gio.File.new_for_uri(this.entry.content);
-			if (this._fileType === undefined || this._thumbnail === undefined) {
-				[this._fileType, this._thumbnail] = await getFileType(file);
-				if (this._cancellable.is_cancelled()) return;
-			}
-
-			const info = await createFileInfo(this.ext, file, this._fileType, this._cancellable);
+			const info = await createFileInfo(
+				this.ext,
+				Gio.File.new_for_uri(this.entry.content),
+				this._fileDetails ?? null,
+				this._cancellable,
+			);
 			if (this._cancellable.is_cancelled()) {
 				info.destroy();
 				return;

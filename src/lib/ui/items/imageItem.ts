@@ -9,7 +9,7 @@ import { Icon } from '../../common/icons.js';
 import { ImageItemSettings } from '../../common/settings.js';
 import { ClipboardEntry } from '../../database/database.js';
 import { ContentInfo, createFileInfo } from '../components/contentInfo.js';
-import { FileType, ImagePreview } from '../components/contentPreview.js';
+import { ImagePreview, queryFileDetails } from '../components/contentPreview.js';
 import { SearchQuery } from '../searchEntry.js';
 import { ClipboardItem } from './clipboardItem.js';
 
@@ -84,7 +84,10 @@ export class ImageItem extends ClipboardItem {
 
 	private configureImageInfo() {
 		if (this._imageInfo === undefined && this.showImageInfo) {
-			createFileInfo(this.ext, Gio.File.new_for_uri(this.entry.content), FileType.Image, this._cancellable)
+			queryFileDetails(Gio.File.new_for_uri(this.entry.content), this._cancellable)
+				.then((details) =>
+					createFileInfo(this.ext, Gio.File.new_for_uri(this.entry.content), details, this._cancellable),
+				)
 				.then((imageInfo) => {
 					if (this._cancellable.is_cancelled()) {
 						imageInfo.destroy();
