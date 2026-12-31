@@ -12,6 +12,11 @@ import { ClipboardEntry, Database, Metadata } from './database.js';
 
 const DATABASE_VERSION = 2;
 
+/** How often a libgda 5 statement is polled, and the same total wait as the old 100 ms poll */
+const STATEMENT_POLL_INTERVAL = 5;
+const STATEMENT_POLL_TIMEOUT = 1000;
+
+
 interface SqlBuilder<T> extends Omit<Gda5.SqlBuilder, 'add_field_value_as_gvalue'> {
 	add_id<K extends Extract<keyof T, string>>(str: K): Gda5.SqlBuilderId;
 
@@ -61,7 +66,7 @@ function open_async(connection: Gda5.Connection | Gda6.Connection): Promise<bool
 					connection.set_main_context(null, GLib.MainContext.ref_thread_default());
 					connection.open_async((_cnc, _jobId, result) => resolve(result));
 				} catch (error) {
-					reject(error as Error);
+					reject(error instanceof Error ? error : new Error(String(error)));
 				}
 
 				return GLib.SOURCE_REMOVE;
@@ -94,67 +99,71 @@ function unescape_sql(connection: Gda5.Connection, builder: Gda5.SqlBuilder | Sq
 	return connection.parse_sql_string(unescapedSql)[0];
 }
 
+function pollStatement<T>(cancellable: Gio.Cancellable, read: () => T | null): Promise<T> {
+	return new Promise((resolve, reject) => {
+		const deadline = GLib.get_monotonic_time() + STATEMENT_POLL_TIMEOUT * 1000;
+		// No cancellable handler: disconnecting it from inside the handler deadlocks
+		GLib.timeout_add(GLib.PRIORITY_HIGH, STATEMENT_POLL_INTERVAL, () => {
+			try {
+				if (cancellable.is_cancelled()) {
+					reject(new Error('Cancelled'));
+					return GLib.SOURCE_REMOVE;
+				}
+
+				const result = read();
+				if (result === null) {
+					if (GLib.get_monotonic_time() < deadline) return GLib.SOURCE_CONTINUE;
+					reject(new Error('Timeout'));
+					return GLib.SOURCE_REMOVE;
+				}
+
+				resolve(result);
+			} catch (error) {
+				reject(error instanceof Error ? error : new Error(String(error)));
+			}
+
+			return GLib.SOURCE_REMOVE;
+		});
+	});
+}
+}
+
 function async_statement_execute_select<T>(
 	Gda: typeof Gda5 | typeof Gda6,
 	connection: Gda5.Connection | Gda6.Connection,
 	statement: Gda5.Statement | Gda6.Statement,
 	cancellable: Gio.Cancellable,
 ): Promise<DataModel<T>> {
-	return new Promise((resolve, reject: (reason: Error) => void) => {
-		if ('async_statement_execute' in connection) {
-			// Gda 5
-			const id = connection.async_statement_execute(
-				statement as Gda5.Statement,
-				null,
-				Gda.StatementModelUsage.RANDOM_ACCESS as Gda5.StatementModelUsage,
-				null,
-				false,
-			);
-
-			let i = 0;
-			const timeoutId = GLib.timeout_add(GLib.PRIORITY_HIGH, 100, () => {
-				try {
-					const [result] = connection.async_fetch_result(id);
-					if (result) {
-						if (result instanceof Gda.DataModel) {
-							resolve(result as DataModel<T>);
-						} else {
-							reject(new Error('Statement is not a selection statement'));
-						}
-						cancellable.disconnect(cancellableId);
-						return GLib.SOURCE_REMOVE;
-					}
-
-					if (i >= 10) {
-						reject(new Error('Timeout'));
-						cancellable.disconnect(cancellableId);
-						return GLib.SOURCE_REMOVE;
-					}
-
-					i++;
-					cancellable.disconnect(cancellableId);
-					return GLib.SOURCE_CONTINUE;
-				} catch (error) {
-					reject(error as Error);
-					cancellable.disconnect(cancellableId);
-					return GLib.SOURCE_REMOVE;
-				}
-			});
-
-			const cancellableId = cancellable.connect(() => GLib.source_remove(timeoutId));
-		} else {
-			// Gda 6
+	if (!('async_statement_execute' in connection)) {
+		return new Promise((resolve, reject) => {
 			GLib.idle_add(GLib.PRIORITY_HIGH, () => {
 				try {
-					const datamodel = connection.statement_execute_select(statement as Gda6.Statement, null);
-					resolve(datamodel as unknown as DataModel<T>);
+					resolve(
+						connection.statement_execute_select(
+							statement as Gda6.Statement,
+							null,
+						) as unknown as DataModel<T>,
+					);
 				} catch (error) {
-					reject(error as Error);
+					reject(error instanceof Error ? error : new Error(String(error)));
 				}
-
 				return GLib.SOURCE_REMOVE;
 			});
-		}
+		});
+	}
+
+	const id = connection.async_statement_execute(
+		statement as Gda5.Statement,
+		null,
+		Gda.StatementModelUsage.RANDOM_ACCESS as Gda5.StatementModelUsage,
+		null,
+		false,
+	);
+	return pollStatement(cancellable, () => {
+		const [result] = connection.async_fetch_result(id);
+		if (!result) return null;
+		if (!(result instanceof Gda.DataModel)) throw new Error('Statement is not a selection statement');
+		return result as DataModel<T>;
 	});
 }
 
@@ -164,62 +173,32 @@ function async_statement_execute_non_select(
 	statement: Gda5.Statement | Gda6.Statement,
 	cancellable: Gio.Cancellable,
 ): Promise<[number, Gda5.Set | Gda6.Set | null]> {
-	return new Promise((resolve, reject: (reason: Error) => void) => {
-		if ('async_statement_execute' in connection) {
-			// Gda 5
-			const id = connection.async_statement_execute(
-				statement as Gda5.Statement,
-				null,
-				Gda.StatementModelUsage.RANDOM_ACCESS as Gda5.StatementModelUsage,
-				null,
-				true,
-			);
-
-			let i = 0;
-			const timeoutId = GLib.timeout_add(GLib.PRIORITY_HIGH, 100, () => {
-				try {
-					const [result, lastRow] = connection.async_fetch_result(id);
-					if (result) {
-						if (result instanceof Gda.Set) {
-							const rows = result.get_holder_value('IMPACTED_ROWS') as number | null;
-							resolve([rows ?? -2, lastRow]);
-						} else {
-							reject(new Error('Statement is a selection statement'));
-						}
-						cancellable.disconnect(cancellableId);
-						return GLib.SOURCE_REMOVE;
-					}
-
-					if (i >= 10) {
-						reject(new Error('Timeout'));
-						cancellable.disconnect(cancellableId);
-						return GLib.SOURCE_REMOVE;
-					}
-
-					i++;
-					cancellable.disconnect(cancellableId);
-					return GLib.SOURCE_CONTINUE;
-				} catch (error) {
-					reject(error as Error);
-					cancellable.disconnect(cancellableId);
-					return GLib.SOURCE_REMOVE;
-				}
-			});
-
-			const cancellableId = cancellable.connect(() => GLib.source_remove(timeoutId));
-		} else {
-			// Gda 6
+	if (!('async_statement_execute' in connection)) {
+		return new Promise((resolve, reject) => {
 			GLib.idle_add(GLib.PRIORITY_HIGH, () => {
 				try {
-					const result = connection.statement_execute_non_select(statement as Gda6.Statement, null);
-					resolve(result);
+					resolve(connection.statement_execute_non_select(statement as Gda6.Statement, null));
 				} catch (error) {
-					reject(error as Error);
+					reject(error instanceof Error ? error : new Error(String(error)));
 				}
-
 				return GLib.SOURCE_REMOVE;
 			});
-		}
+		});
+	}
+
+	const id = connection.async_statement_execute(
+		statement as Gda5.Statement,
+		null,
+		Gda.StatementModelUsage.RANDOM_ACCESS as Gda5.StatementModelUsage,
+		null,
+		true,
+	);
+	return pollStatement(cancellable, () => {
+		const [result, lastRow] = connection.async_fetch_result(id);
+		if (!result) return null;
+		if (!(result instanceof Gda.Set)) throw new Error('Statement is a selection statement');
+		const rows = result.get_holder_value('IMPACTED_ROWS') as number | null;
+		return [rows ?? -2, lastRow];
 	});
 }
 
