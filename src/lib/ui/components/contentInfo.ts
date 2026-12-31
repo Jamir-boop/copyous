@@ -12,6 +12,8 @@ import { TextCountMode } from '../../common/settings.js';
 import { FileDetails, FileType } from './contentPreview.js';
 
 function formatBytes(bytes: number): [string, string] {
+	if (bytes === 0) return ['0', 'B'];
+
 	const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
 	const exp = Math.floor(Math.log10(bytes) / 3);
 	const value = (bytes / Math.pow(1000, exp)) % 1000;

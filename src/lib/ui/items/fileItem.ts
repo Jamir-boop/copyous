@@ -69,6 +69,9 @@ export class FileItem extends ClipboardItem {
 
 		this.fileItemSettings = this.ext.settings.get_child('file-item');
 
+		// The destroy method is not called when a parent is destroyed
+		this.connect('destroy', () => this._cancellable.cancel());
+
 		this.add_style_class_name('file-item');
 
 		this._file = new St.Label({

@@ -426,7 +426,7 @@ export class ClipboardItemHeader extends St.BoxLayout {
 			this._headerTitle.hide();
 			this._timeLabel.hide();
 		} else {
-			this._headerTitle.show();
+			this._headerTitle.visible = this.showTitle;
 			this._headerTitle.text = this.customTitle || this._defaultTitle;
 			this._timeLabel.visible = this.customTitle === '';
 		}

@@ -39,6 +39,9 @@ export class ImageItem extends ClipboardItem {
 
 		this.imageItemSettings = this.ext.settings.get_child('image-item');
 
+		// The destroy method is not called when a parent is destroyed
+		this.connect('destroy', () => this._cancellable.cancel());
+
 		this.add_style_class_name('image-item');
 		this.add_style_class_name('no-image-info');
 

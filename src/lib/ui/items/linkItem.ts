@@ -307,6 +307,9 @@ export class LinkItem extends ClipboardItem {
 
 		this.linkItemSettings = this.ext.settings.get_child('link-item');
 
+		// The destroy method is not called when a parent is destroyed
+		this.connect('destroy', () => this._cancellable.cancel());
+
 		this.add_style_class_name('link-item');
 
 		this._linkPreview = new LinkPreview(ext, this.entry.content.trim());

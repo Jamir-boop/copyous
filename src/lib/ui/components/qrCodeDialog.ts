@@ -78,10 +78,14 @@ class QrCode extends St.DrawingArea {
 		surface.writeToPNG(tmp.get_path()!);
 
 		// Copy to clipboard
-		const [bytes] = await tmp.load_bytes_async(null);
-		const data = bytes.get_data();
-		if (!data) return;
-		this.ext.clipboardManager?.copyPng(data, size, size);
+		try {
+			const [bytes] = await tmp.load_bytes_async(null);
+			const data = bytes.get_data();
+			if (data) this.ext.clipboardManager?.copyPng(data, size, size);
+		} finally {
+			// The PNG can hold a password
+			tmp.delete(null);
+		}
 	}
 
 	private draw(cr: Cairo.Context, width: number, height: number, border: number = 0) {
