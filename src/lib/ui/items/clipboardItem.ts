@@ -36,6 +36,7 @@ export class ClipboardItem extends St.Button {
 	private readonly _box: St.Widget;
 	private readonly _header: ClipboardItemHeader;
 	protected _content: St.BoxLayout;
+	private readonly _holeEffect: HoleEffect;
 
 	constructor(
 		protected ext: CopyousExtension,
@@ -67,13 +68,14 @@ export class ClipboardItem extends St.Button {
 		this._header = new ClipboardItemHeader(ext, icon, title);
 		this._box.add_child(this._header);
 
+		this._holeEffect = new HoleEffect(this._header.buttons);
 		this._content = new St.BoxLayout({
 			style_class: 'clipboard-item-content',
 			orientation: Clutter.Orientation.VERTICAL,
 			x_expand: true,
 			y_expand: true,
 			clip_to_allocation: true,
-			effect: new HoleEffect(this._header.buttons),
+			effect: this._holeEffect,
 		});
 		this._box.add_child(this._content);
 
@@ -184,6 +186,8 @@ export class ClipboardItem extends St.Button {
 
 	private updateHeader() {
 		const show = this.ext.settings.get_boolean('show-header');
+		// The buttons are above the content while the header is shown, so the shader is not needed
+		this._holeEffect.enabled = !show;
 		this._header.headerVisible = show;
 		this._header.showTitle = this.ext.settings.get_boolean('show-item-title');
 		this._header.controlsVisibility = this.ext.settings.get_enum('header-controls-visibility');
@@ -191,7 +195,10 @@ export class ClipboardItem extends St.Button {
 		if (show) {
 			this.remove_style_class_name('no-header');
 			this._box.set_child_above_sibling(this._content, this._header);
-			this._box.layout_manager = new Clutter.BoxLayout({ orientation: Clutter.Orientation.VERTICAL });
+			// The hidden header uses a BinLayout, which has no orientation
+			if (!(this._box.layout_manager instanceof Clutter.BoxLayout)) {
+				this._box.layout_manager = new Clutter.BoxLayout({ orientation: Clutter.Orientation.VERTICAL });
+			}
 		} else {
 			this.add_style_class_name('no-header');
 			this._box.set_child_above_sibling(this._header, this._content);

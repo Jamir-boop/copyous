@@ -522,12 +522,25 @@ async function testCards(extension: CopyousExtension) {
 		assertEqual(cold!['_code']['_highlighted'], '', 'A cold card after loading highlight.js');
 	}
 
+	function testHeaderLayout() {
+		const card = addCard<TextItem>(createEntry('Text', 'Hello'));
+		extension.settings.set_boolean('show-header', false);
+		extension.settings.set_boolean('show-header', true);
+		const layout = card['_box'].layout_manager;
+		assert(
+			layout instanceof Clutter.BoxLayout && layout.orientation === Clutter.Orientation.VERTICAL,
+			'The header is not above the content after it is shown again',
+		);
+		extension.settings.reset('show-header');
+	}
+
 	await testFiles();
 	await testFileCards();
 	await testFileVisibility();
 	await testLinks();
 	await testImageSizes();
 	await testHighlighting();
+	testHeaderLayout();
 }
 
 export async function run() {
