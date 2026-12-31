@@ -19,7 +19,7 @@ export async function tryGetMetadata(
 	ext: CopyousExtension,
 	url: string,
 	cancellable: Gio.Cancellable,
-): Promise<LinkMetadata> {
+): Promise<LinkMetadata | null> {
 	const empty: LinkMetadata = { title: null, description: null, image: null };
 
 	let session: Soup.Session | null = null;
@@ -123,6 +123,8 @@ export async function tryGetMetadata(
 
 		return { title: title, description: description, image: image };
 	} catch (err) {
+		// A network error, including a resolver error, is not an answer, so it is tried again later
+		if (err instanceof GLib.Error) return null;
 		if (!cancellable.is_cancelled()) ext.logger.error('Failed to get metadata', err);
 	} finally {
 		session?.abort();
@@ -131,30 +133,31 @@ export async function tryGetMetadata(
 	return empty;
 }
 
-function decodeHtml(html: string): string {
+const ENTITIES: Record<string, string> = {
+	lt: '<',
+	gt: '>',
+	amp: '&',
+	quot: '"',
+	apos: "'",
+	mdash: '—',
+	ndash: '–',
+	nbsp: '\u00a0',
+};
+
+function character(match: string, code: number): string {
+	try {
+		return String.fromCodePoint(code);
+	} catch {
+		return match;
+	}
+}
+
+export function decodeHtml(html: string): string {
 	return html
 		.replace(/&amp;/g, '&') // Pre-check for `&amp;` to fix wrong encoding on many websites
-		.replace(/&([^;]+);/g, (_, s: string) => {
-			switch (s) {
-				case 'lt':
-					return '<';
-				case 'gt':
-					return '>';
-				case 'amp':
-					return '&';
-				case 'quot':
-					return '"';
-				case 'apos':
-					return "'";
-				case 'mdash':
-					return '—';
-				case 'ndash':
-					return '–';
-				default:
-					return '';
-			}
-		})
-		.replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(+n));
+		.replace(/&#(\d+);/g, (match, n: string) => character(match, Number(n)))
+		.replace(/&#x([0-9a-fA-F]+);/g, (match, n: string) => character(match, parseInt(n, 16)))
+		.replace(/&([a-zA-Z]+);/g, (match, name: string) => ENTITIES[name] ?? match);
 }
 
 export function getLinkImagePath(ext: Extension, url: string): Gio.File | null {

@@ -367,7 +367,7 @@ export class LinkItem extends ClipboardItem {
 			this._linkPreview.metadata ??= metadata;
 		} else if (show) {
 			const metadata = await tryGetMetadata(this.ext, url, this._cancellable);
-			if (this._cancellable.is_cancelled()) return;
+			if (this._cancellable.is_cancelled() || metadata === null) return;
 
 			this.entry.metadata = metadata;
 			this._linkPreview.metadata = metadata;

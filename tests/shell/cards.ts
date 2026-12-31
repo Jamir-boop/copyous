@@ -2,6 +2,7 @@ import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
+import Soup from 'gi://Soup';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -11,6 +12,7 @@ import type { HLJSApi } from 'highlight.js';
 
 import type CopyousExtension from '../../src/extension.js';
 import type { ClipboardEntry, Metadata } from '../../src/lib/database/database.js';
+import type * as LinkModule from '../../src/lib/misc/link.js';
 import type { CodeLabel } from '../../src/lib/ui/components/codeLabel.js';
 import type { TextInfo } from '../../src/lib/ui/components/contentInfo.js';
 import type { EditDialog } from '../../src/lib/ui/components/editDialog.js';
@@ -442,6 +444,41 @@ async function testCards(extension: CopyousExtension) {
 		settings.reset('file-preview-visibility');
 	}
 
+	async function testLinks() {
+		const { decodeHtml } = (await importModule('misc/link.js')) as { decodeHtml(html: string): string };
+		assertEqual(decodeHtml('Don&#39;t'), "Don't", 'Decoded apostrophe');
+		assertEqual(
+			decodeHtml('AT&amp;T buys Time Warner; analysts'),
+			'AT&T buys Time Warner; analysts',
+			'Decoded text',
+		);
+		assertEqual(decodeHtml('&#x2014;'), '—', 'Decoded hexadecimal entity');
+		assertEqual(decodeHtml('&unknown;'), '&unknown;', 'Unknown entity');
+		assertEqual(decodeHtml('&#x110000;'), '&#x110000;', 'Invalid hexadecimal entity');
+		assertEqual(decodeHtml('&#99999999;'), '&#99999999;', 'Invalid numeric entity');
+
+		// Without a network the link is tried again later, but an answer without metadata is saved
+		const { tryGetMetadata } = (await importModule('misc/link.js')) as typeof LinkModule;
+		const prototype = Soup.Session.prototype as unknown as { send_async(): Promise<unknown> };
+		const send = prototype.send_async;
+		const getMetadata = () => tryGetMetadata(extension, 'https://example.invalid/', new Gio.Cancellable());
+		try {
+			prototype.send_async = () =>
+				Promise.reject(
+					new (GLib.Error as new (domain: unknown, code: number, message: string) => GLib.Error)(
+						Gio.ResolverError,
+						Gio.ResolverError.TEMPORARY_FAILURE,
+						'No network',
+					),
+				);
+			assertEqual(await getMetadata(), null, 'Metadata without a network');
+			prototype.send_async = () => Promise.resolve(null);
+			assertEqual(await getMetadata(), { title: null, description: null, image: null }, 'Empty metadata');
+		} finally {
+			prototype.send_async = send;
+		}
+	}
+
 	async function testImageSizes() {
 		const pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, false, 8, 2000, 1000)!;
 		pixbuf.fill(0x336699ff);
@@ -462,6 +499,7 @@ async function testCards(extension: CopyousExtension) {
 	await testFiles();
 	await testFileCards();
 	await testFileVisibility();
+	await testLinks();
 	await testImageSizes();
 }
 
