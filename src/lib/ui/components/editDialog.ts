@@ -161,7 +161,14 @@ export type LanguagePopupMenuSignals = {
 };
 
 export class LanguagePopupMenu extends PopupMenu.PopupMenu<LanguagePopupMenuSignals> {
-	constructor(ext: CopyousExtension, sourceActor: St.Widget, arrowAlignment: number, arrowSide: St.Side) {
+	private readonly _section: ScrollablePopupMenuSection;
+
+	constructor(
+		private ext: CopyousExtension,
+		sourceActor: St.Widget,
+		arrowAlignment: number,
+		arrowSide: St.Side,
+	) {
 		super(sourceActor, arrowAlignment, arrowSide);
 
 		this.actor.add_style_class_name('language-popupmenu');
@@ -169,24 +176,24 @@ export class LanguagePopupMenu extends PopupMenu.PopupMenu<LanguagePopupMenuSign
 		this.actor.hide();
 		Main.layoutManager.uiGroup.add_child(this.actor);
 
-		const section = new ScrollablePopupMenuSection();
-		this.addMenuItem(section);
+		this._section = new ScrollablePopupMenuSection();
+		this.addMenuItem(this._section);
+	}
 
-		if (ext.hljs) {
-			const languages = ext.hljs
+	override open(animate?: BoxPointer.PopupAnimation) {
+		const hljs = this.ext.hljs;
+		if (hljs && this._section.isEmpty()) {
+			const languages = hljs
 				.listLanguages()
-				.map((language) => {
-					return {
-						id: language,
-						name: ext.hljs?.getLanguage(language)?.name ?? language,
-					};
-				})
+				.map((language) => ({ id: language, name: hljs.getLanguage(language)?.name ?? language }))
 				.sort((a, b) => a.name.localeCompare(b.name));
 
 			for (const language of languages) {
-				section.addAction(language.name, () => this.emit('language', language));
+				this._section.addAction(language.name, () => this.emit('language', language));
 			}
 		}
+
+		super.open(animate);
 	}
 }
 
@@ -236,6 +243,9 @@ export class LanguageButton extends St.Button {
 		menuManager.addMenu(this._popupMenu, 0);
 
 		this._popupMenu.connectObject('language', (_obj: unknown, l: Language) => (this.language = l), this);
+
+		// The destroy method is not called when a parent is destroyed
+		this.connect('destroy', () => this._popupMenu.destroy());
 	}
 
 	get language() {
@@ -249,11 +259,6 @@ export class LanguageButton extends St.Button {
 
 	override vfunc_clicked(_clicked_button: number) {
 		this._popupMenu.open(BoxPointer.PopupAnimation.FULL);
-	}
-
-	override destroy() {
-		this._popupMenu.destroy();
-		super.destroy();
 	}
 }
 

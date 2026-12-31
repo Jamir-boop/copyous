@@ -16,8 +16,11 @@ import { EditDialog } from './editDialog.js';
 import { ShortcutLabel } from './shortcutLabel.js';
 import { TagsItem } from './tagsItem.js';
 
+/** The layout of a longer text blocks the shell, for example 6 s for 500,000 characters */
+const MAX_EDIT_LENGTH = 100_000;
+
 function canEdit(entry: ClipboardEntry): boolean {
-	return entry.type === ItemType.Text || entry.type === ItemType.Code;
+	return (entry.type === ItemType.Text || entry.type === ItemType.Code) && entry.content.length <= MAX_EDIT_LENGTH;
 }
 
 @registerClass()
