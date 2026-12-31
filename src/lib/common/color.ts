@@ -150,6 +150,9 @@ export const NamedColors: Record<string, [number, number, number]> = {
 	yellowgreen: [154, 205, 50],
 };
 
+/** Longer than any color, so that a long text is not searched for one */
+const MAX_LENGTH = 200;
+
 const D50 = [0.3457 / 0.3585, 1.0, (1.0 - 0.3457 - 0.3585) / 0.3585] as const;
 
 // https://developer.mozilla.org/en-US/docs/Web/CSS/color_value
@@ -327,6 +330,8 @@ export class Color {
 	}
 
 	public static parse(str: string): Color | null {
+		if (str.length > MAX_LENGTH) return null;
+
 		return (
 			Color.parseNamed(str) ??
 			Color.parseHex(str) ??
@@ -343,8 +348,8 @@ export class Color {
 	}
 
 	public static parseNamed(str: string): Color | null {
-		str = str.toLocaleLowerCase();
-		if (str in NamedColors) {
+		str = str.toLowerCase();
+		if (Object.hasOwn(NamedColors, str)) {
 			const [r, g, b] = NamedColors[str]!;
 			return new Color(ColorSpace.Rgb, r, g, b, 1);
 		}
