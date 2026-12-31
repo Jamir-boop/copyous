@@ -150,9 +150,6 @@ export const NamedColors: Record<string, [number, number, number]> = {
 	yellowgreen: [154, 205, 50],
 };
 
-/** Longer than any color, so that a long text is not searched for one */
-const MAX_LENGTH = 200;
-
 type Vector = [number, number, number];
 
 // lab() and lch() are relative to D50, all other color spaces are relative to D65
@@ -177,51 +174,8 @@ function multiply(matrix: Vector[], [x, y, z]: Vector): Vector {
 // https://drafts.csswg.org/css-syntax-3/#number-token-diagram
 const Num = `[+-]?(?:\\d*\\.\\d+|\\d+)(?:[eE][+-]?\\d+)?`;
 
-// Units
-const Angle = `(?:(${Num})(deg|grad|rad|turn)?|none)`;
-const Percent = `(?:(${Num})(%)?|none)`;
-const Alpha = `(?:\\s*(?:\\/|,|\\s)\\s*${Percent})?`;
-const Comma = `(?:\\s+|\\s*,\\s*)`;
-
-// Color regular expressions
-const RgbRegex = `^rgba?\\(\\s*${Percent}${Comma}${Percent}${Comma}${Percent}${Alpha}\\s*\\)$`;
-const HslRegex = `^hsla?\\(\\s*${Angle}${Comma}${Percent}${Comma}${Percent}${Alpha}\\s*\\)$`;
-const HwbRegex = `^hwb\\(\\s*${Angle}${Comma}${Percent}${Comma}${Percent}${Alpha}\\s*\\)$`;
-const LinearRgbRegex = `^color\\(\\s*srgb-linear${Comma}${Percent}${Comma}${Percent}${Comma}${Percent}${Alpha}\\s*\\)$`;
-const XyzRegex = `^color\\(\\s*xyz${Comma}${Percent}${Comma}${Percent}${Comma}${Percent}${Alpha}\\s*\\)$`;
-const LabRegex = `^lab\\(\\s*${Percent}${Comma}${Percent}${Comma}${Percent}${Alpha}\\s*\\)$`;
-const LchRegex = `^lch\\(\\s*${Percent}${Comma}${Percent}${Comma}${Angle}${Alpha}\\s*\\)$`;
-const OklabRegex = `^oklab\\(\\s*${Percent}${Comma}${Percent}${Comma}${Percent}${Alpha}\\s*\\)$`;
-const OklchRegex = `^oklch\\(\\s*${Percent}${Comma}${Percent}${Comma}${Angle}${Alpha}\\s*\\)$`;
-
-function getAngle(angle: string | undefined, unit: string | undefined): number {
-	if (angle === undefined) return 0;
-	const n = Number(angle);
-	switch (unit) {
-		case 'deg':
-			return n;
-		case 'grad':
-			return (n / 400) * 360;
-		case 'rad':
-			return (n / Math.PI) * 180;
-		case 'turn':
-			return n * 360;
-		default:
-			return n;
-	}
-}
-
-function getPercent(number: string | undefined, percent: string | undefined, max: number): number {
-	if (number === undefined) return 0;
-	const n = Number(number);
-	return percent ? (n / 100) * max : n;
-}
-
-function getAlpha(number: string | undefined, percent: string | undefined): number {
-	if (number === undefined) return 1;
-	const n = Number(number);
-	return percent ? n / 100 : n;
-}
+/** No supported color is longer */
+const MAX_LENGTH = 200;
 
 /* Color conversions
 
@@ -268,6 +222,52 @@ export const ColorSpaces = [
 
 export type ColorSpace = (typeof ColorSpace)[keyof typeof ColorSpace];
 
+type Channel = 'hue' | readonly [min: number, max: number, percentage?: number];
+
+// Syntax, channel ranges and number of digits of each color space, a percentage is relative to the maximum by default
+const Rgb = [0, 255] as const;
+const Percentage = [0, 100] as const;
+const Unit = [0, 1] as const;
+const Formats: Record<ColorSpace, { prefix: string; channels: readonly [Channel, Channel, Channel]; digits: number }> =
+	{
+		'rgb': { prefix: 'rgba?\\(', channels: [Rgb, Rgb, Rgb], digits: 0 },
+		'hex': { prefix: '', channels: [Rgb, Rgb, Rgb], digits: 0 },
+		'hsl': { prefix: 'hsla?\\(', channels: ['hue', Percentage, Percentage], digits: 0 },
+		'hwb': { prefix: 'hwb\\(', channels: ['hue', Percentage, Percentage], digits: 0 },
+		'linear-rgb': { prefix: 'color\\(\\s*srgb-linear\\s', channels: [Unit, Unit, Unit], digits: 2 },
+		'xyz': {
+			prefix: 'color\\(\\s*xyz\\s',
+			channels: [
+				[0, Infinity, 1],
+				[0, Infinity, 1],
+				[0, Infinity, 1],
+			],
+			digits: 4,
+		},
+		'lab': { prefix: 'lab\\(', channels: [Percentage, [-125, 125], [-125, 125]], digits: 2 },
+		'lch': { prefix: 'lch\\(', channels: [Percentage, [0, 150], 'hue'], digits: 2 },
+		'oklab': { prefix: 'oklab\\(', channels: [Unit, [-0.4, 0.4], [-0.4, 0.4]], digits: 2 },
+		'oklch': { prefix: 'oklch\\(', channels: [Unit, [0, 0.4], 'hue'], digits: 2 },
+	};
+
+const Value = `(?:(${Num})(%|deg|grad|rad|turn)?|none)`;
+const Comma = `(?:\\s+|\\s*,\\s*)`;
+const Values = `\\s*${Value}${Comma}${Value}${Comma}${Value}(?:\\s*[/,\\s]\\s*${Value})?\\s*\\)$`;
+const AngleUnits: Record<string, number> = { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 };
+
+/** Returns null if the unit is not allowed for the channel */
+function parseChannel(value: string | undefined, unit: string | undefined, channel: Channel): number | null {
+	const n = Number(value ?? 0);
+	if (channel === 'hue') return unit === '%' ? null : n * AngleUnits[unit ?? 'deg']!;
+	if (unit === undefined) return n;
+	return unit === '%' ? (n / 100) * (channel[2] ?? channel[1]) : null;
+}
+
+function clampChannel(value: number, channel: Channel): number {
+	if (channel === 'hue') return (value % 360) + (value < 0 ? 360 : 0);
+	return Math.clamp(value, channel[0], channel[1]);
+}
+
 export class Color {
 	private constructor(
 		public space: ColorSpace,
@@ -276,70 +276,10 @@ export class Color {
 		public c3: number,
 		public alpha: number,
 	) {
-		switch (this.space) {
-			// r: [0, 255], g: [0, 255], b: [0, 255]
-			case ColorSpace.Rgb:
-				this.c1 = Math.clamp(c1, 0, 255);
-				this.c2 = Math.clamp(c2, 0, 255);
-				this.c3 = Math.clamp(c3, 0, 255);
-				break;
-			// r: [0, 255], g: [0, 255], b: [0, 255]
-			case ColorSpace.Hex:
-				this.c1 = Math.clamp(c1, 0, 255);
-				this.c2 = Math.clamp(c2, 0, 255);
-				this.c3 = Math.clamp(c3, 0, 255);
-				break;
-			// h: [0, 360), s: [0, 100], l: [0, 100]
-			case ColorSpace.Hsl:
-				this.c1 = (c1 % 360) + (c1 < 0 ? 360 : 0);
-				this.c2 = Math.clamp(c2, 0, 100);
-				this.c3 = Math.clamp(c3, 0, 100);
-				break;
-			// h: [0, 360), w: [0, 100], b: [0, 100]
-			case ColorSpace.Hwb:
-				this.c1 = (c1 % 360) + (c1 < 0 ? 360 : 0);
-				this.c2 = Math.clamp(c2, 0, 100);
-				this.c3 = Math.clamp(c3, 0, 100);
-				break;
-			// r: [0, 1], g: [0, 1], b: [0, 1]
-			case ColorSpace.LinearRgb:
-				this.c1 = Math.clamp(c1, 0, 1);
-				this.c2 = Math.clamp(c2, 0, 1);
-				this.c3 = Math.clamp(c3, 0, 1);
-				break;
-			// x: [0, ∞), y: [0, ∞), z: [0, ∞)
-			case ColorSpace.Xyz:
-				this.c1 = Math.max(0, c1);
-				this.c2 = Math.max(0, c2);
-				this.c3 = Math.max(0, c3);
-				break;
-			// l: [0, 100], a: [-125, 125], b: [-125, 125]
-			case ColorSpace.Lab:
-				this.c1 = Math.clamp(c1, 0, 100);
-				this.c2 = Math.clamp(c2, -125, 125);
-				this.c3 = Math.clamp(c3, -125, 125);
-				break;
-			// l: [0, 100], c: [0, 150], h, [0, 360)
-			case ColorSpace.Lch:
-				this.c1 = Math.clamp(c1, 0, 100);
-				this.c2 = Math.clamp(c2, 0, 150);
-				this.c3 = (c3 % 360) + (c3 < 0 ? 360 : 0);
-				break;
-			// l: [0, 1], a: [-0.4, 0.4], b: [-0.4, 0.4]
-			case ColorSpace.Oklab:
-				this.c1 = Math.clamp(c1, 0, 1);
-				this.c2 = Math.clamp(c2, -0.4, 0.4);
-				this.c3 = Math.clamp(c3, -0.4, 0.4);
-				break;
-			// l: [0, 1], c: [0, 0.4], h: [0, 360)
-			case ColorSpace.Oklch:
-				this.c1 = Math.clamp(c1, 0, 1);
-				this.c2 = Math.clamp(c2, 0, 0.4);
-				this.c3 = (c3 % 360) + (c3 < 0 ? 360 : 0);
-				break;
-		}
-
-		// alpha: [0, 1]
+		const { channels } = Formats[space];
+		this.c1 = clampChannel(c1, channels[0]);
+		this.c2 = clampChannel(c2, channels[1]);
+		this.c3 = clampChannel(c3, channels[2]);
 		this.alpha = Math.clamp(alpha, 0, 1);
 	}
 
@@ -350,196 +290,50 @@ export class Color {
 	public static parse(str: string): Color | null {
 		if (str.length > MAX_LENGTH) return null;
 
-		return (
-			Color.parseNamed(str) ??
-			Color.parseHex(str) ??
-			Color.parseRgb(str) ??
-			Color.parseHsl(str) ??
-			Color.parseHwb(str) ??
-			Color.parseLinearRgb(str) ??
-			Color.parseXyz(str) ??
-			Color.parseLab(str) ??
-			Color.parseLch(str) ??
-			Color.parseOkLab(str) ??
-			Color.parseOkLch(str)
-		);
-	}
+		const name = str.toLowerCase();
+		if (Object.hasOwn(NamedColors, name)) return new Color(ColorSpace.Rgb, ...NamedColors[name]!, 1);
+		if (str.startsWith('#')) return Color.parseHex(str);
 
-	public static parseNamed(str: string): Color | null {
-		str = str.toLowerCase();
-		if (Object.hasOwn(NamedColors, str)) {
-			const [r, g, b] = NamedColors[str]!;
-			return new Color(ColorSpace.Rgb, r, g, b, 1);
+		for (const [space, { prefix, channels }] of Object.entries(Formats)) {
+			const match = prefix && str.match(new RegExp(`^${prefix}${Values}`));
+			if (!match) continue;
+
+			const [c1, c2, c3] = channels.map((c, i) => parseChannel(match[2 * i + 1], match[2 * i + 2], c));
+			const alpha = match[7] === undefined ? 1 : parseChannel(match[7], match[8], Unit);
+			if (c1 == null || c2 == null || c3 == null || alpha == null) return null;
+			return new Color(space as ColorSpace, c1, c2, c3, alpha);
 		}
 
 		return null;
 	}
 
-	public static parseHex(str: string): Color | null {
-		const regex = /^#([0-9a-fA-F]+)$/;
-		const match = str.match(regex);
-		if (!match) return null;
+	private static parseHex(str: string): Color | null {
+		if (!/^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(str)) return null;
 
-		const hex = match[1]!;
-		if (hex.length === 3 || hex.length === 4) {
-			const rgba = hex.split('').map((c) => Number(`0x${c}${c}`));
-			return new Color(ColorSpace.Hex, rgba[0]!, rgba[1]!, rgba[2]!, rgba[3] === undefined ? 1 : rgba[3] / 255);
-		} else if (hex.length === 6 || hex.length === 8) {
-			const rgba = hex.match(/.{2}/g)!.map((c) => Number(`0x${c}`));
-			return new Color(ColorSpace.Hex, rgba[0]!, rgba[1]!, rgba[2]!, rgba[3] === undefined ? 1 : rgba[3] / 255);
-		} else {
-			return null;
-		}
-	}
-
-	public static parseRgb(str: string): Color | null {
-		const regex = new RegExp(RgbRegex);
-		const match = str.match(regex);
-		if (!match) return null;
-
-		const r = getPercent(match[1], match[2], 255);
-		const g = getPercent(match[3], match[4], 255);
-		const b = getPercent(match[5], match[6], 255);
-		const a = getAlpha(match[7], match[8]);
-		return new Color(ColorSpace.Rgb, r, g, b, a);
-	}
-
-	public static parseHsl(str: string): Color | null {
-		const regex = new RegExp(HslRegex);
-		const match = str.match(regex);
-		if (!match) return null;
-
-		const h = getAngle(match[1], match[2]);
-		const s = getPercent(match[3], match[4], 100);
-		const l = getPercent(match[5], match[6], 100);
-		const a = getAlpha(match[7], match[8]);
-		return new Color(ColorSpace.Hsl, h, s, l, a);
-	}
-
-	public static parseHwb(str: string): Color | null {
-		const regex = new RegExp(HwbRegex);
-		const match = str.match(regex);
-		if (!match) return null;
-
-		const h = getAngle(match[1], match[2]);
-		const w = getPercent(match[3], match[4], 100);
-		const b = getPercent(match[5], match[6], 100);
-		const a = getAlpha(match[7], match[8]);
-		return new Color(ColorSpace.Hwb, h, w, b, a);
-	}
-
-	public static parseLinearRgb(str: string): Color | null {
-		const regex = new RegExp(LinearRgbRegex);
-		const match = str.match(regex);
-		if (!match) return null;
-
-		const r = getPercent(match[1], match[2], 1);
-		const g = getPercent(match[3], match[4], 1);
-		const b = getPercent(match[5], match[6], 1);
-		const a = getAlpha(match[7], match[8]);
-		return new Color(ColorSpace.LinearRgb, r, g, b, a);
-	}
-
-	public static parseXyz(str: string): Color | null {
-		const regex = new RegExp(XyzRegex);
-		const match = str.match(regex);
-		if (!match) return null;
-
-		const x = getPercent(match[1], match[2], 1);
-		const y = getPercent(match[3], match[4], 1);
-		const z = getPercent(match[5], match[6], 1);
-		const a = getAlpha(match[7], match[8]);
-		return new Color(ColorSpace.Xyz, x, y, z, a);
-	}
-
-	public static parseLab(str: string): Color | null {
-		const regex = new RegExp(LabRegex);
-		const match = str.match(regex);
-		if (!match) return null;
-
-		const l = getPercent(match[1], match[2], 100);
-		const a = getPercent(match[3], match[4], 125);
-		const b = getPercent(match[5], match[6], 125);
-		const alpha = getAlpha(match[7], match[8]);
-		return new Color(ColorSpace.Lab, l, a, b, alpha);
-	}
-
-	public static parseLch(str: string): Color | null {
-		const regex = new RegExp(LchRegex);
-		const match = str.match(regex);
-		if (!match) return null;
-
-		const l = getPercent(match[1], match[2], 100);
-		const c = getPercent(match[3], match[4], 150);
-		const h = getAngle(match[5], match[6]);
-		const a = getAlpha(match[7], match[8]);
-		return new Color(ColorSpace.Lch, l, c, h, a);
-	}
-
-	public static parseOkLab(str: string): Color | null {
-		const regex = new RegExp(OklabRegex);
-		const match = str.match(regex);
-		if (!match) return null;
-
-		const l = getPercent(match[1], match[2], 1);
-		const a = getPercent(match[3], match[4], 0.4);
-		const b = getPercent(match[5], match[6], 0.4);
-		const alpha = getAlpha(match[7], match[8]);
-		return new Color(ColorSpace.Oklab, l, a, b, alpha);
-	}
-
-	public static parseOkLch(str: string): Color | null {
-		const regex = new RegExp(OklchRegex);
-		const match = str.match(regex);
-		if (!match) return null;
-
-		const l = getPercent(match[1], match[2], 1);
-		const c = getPercent(match[3], match[4], 0.4);
-		const h = getAngle(match[5], match[6]);
-		const a = getAlpha(match[7], match[8]);
-		return new Color(ColorSpace.Oklch, l, c, h, a);
+		const digits = str.length < 6 ? str.replace(/[0-9a-f]/gi, '$&$&') : str;
+		const [r, g, b, a = 255] = digits.match(/[0-9a-f]{2}/gi)!.map((c) => parseInt(c, 16));
+		return new Color(ColorSpace.Hex, r!, g!, b!, a / 255);
 	}
 
 	public toString(): string {
-		function hex(c: number) {
-			return Math.round(c).toString(16).padStart(2, '0');
-		}
-
-		const twoDigits: ColorSpace[] = [
-			ColorSpace.LinearRgb,
-			ColorSpace.Lab,
-			ColorSpace.Lch,
-			ColorSpace.Oklab,
-			ColorSpace.Oklch,
-		];
-		const digits = this.space === ColorSpace.Xyz ? 4 : twoDigits.includes(this.space) ? 2 : 0;
-
-		const c1 = Number.parseFloat(this.c1.toFixed(digits));
-		const c2 = Number.parseFloat(this.c2.toFixed(digits));
-		const c3 = Number.parseFloat(this.c3.toFixed(digits));
-		const alpha = this.alpha === 1 ? '' : ` / ${Number.parseFloat(this.alpha.toFixed(2))}`;
+		const { digits } = Formats[this.space];
+		const [c1, c2, c3] = [this.c1, this.c2, this.c3].map((c) => Number(c.toFixed(digits)));
+		const alpha = this.alpha === 1 ? '' : ` / ${Number(this.alpha.toFixed(2))}`;
 
 		switch (this.space) {
-			case ColorSpace.Rgb:
-				return `rgb(${c1} ${c2} ${c3}${alpha})`;
-			case ColorSpace.Hex:
-				return `#${hex(c1)}${hex(c2)}${hex(c3)}${this.alpha === 1 ? '' : hex(this.alpha * 255)}`;
+			case ColorSpace.Hex: {
+				const channels = [this.c1, this.c2, this.c3, ...(this.alpha === 1 ? [] : [this.alpha * 255])];
+				return `#${channels.map((c) => Math.round(c).toString(16).padStart(2, '0')).join('')}`;
+			}
 			case ColorSpace.Hsl:
-				return `hsl(${c1} ${c2}% ${c3}%${alpha})`;
 			case ColorSpace.Hwb:
-				return `hwb(${c1} ${c2}% ${c3}%${alpha})`;
-			case ColorSpace.Lab:
-				return `lab(${c1} ${c2} ${c3}${alpha})`;
-			case ColorSpace.Lch:
-				return `lch(${c1} ${c2} ${c3}${alpha})`;
-			case ColorSpace.Oklab:
-				return `oklab(${c1} ${c2} ${c3}${alpha})`;
-			case ColorSpace.Oklch:
-				return `oklch(${c1} ${c2} ${c3}${alpha})`;
+				return `${this.space}(${c1} ${c2}% ${c3}%${alpha})`;
 			case ColorSpace.LinearRgb:
 				return `color(srgb-linear ${c1} ${c2} ${c3}${alpha})`;
 			case ColorSpace.Xyz:
 				return `color(xyz ${c1} ${c2} ${c3}${alpha})`;
+			default:
+				return `${this.space}(${c1} ${c2} ${c3}${alpha})`;
 		}
 	}
 
