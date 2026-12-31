@@ -1,7 +1,7 @@
 {
-	"name": "Copyous",
+	"name": "Copyous (jamir-boop fork)",
 	"description": "Modern Clipboard Manager for GNOME",
-	"uuid": "copyous@boerdereinar.dev",
+	"uuid": "copyous@jamir-boop.github.io",
 	"shell-version": ["48", "49", "50", "51"],
 	"settings-schema": "org.gnome.shell.extensions.copyous",
 	"gettext-domain": "copyous@boerdereinar.dev",

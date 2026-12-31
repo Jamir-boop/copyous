@@ -1,6 +1,6 @@
 # Constants
 NAME := copyous
-UUID := copyous@boerdereinar.dev
+UUID := copyous@jamir-boop.github.io
 TOOLBOX_NAME ?= copyous-devel
 
 # Directories

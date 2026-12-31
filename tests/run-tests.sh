@@ -2,7 +2,7 @@
 
 set -u -o pipefail
 
-UUID="copyous@boerdereinar.dev"
+UUID="copyous@jamir-boop.github.io"
 
 DIST_DIR="dist"
 DIST_ZIP="$DIST_DIR/$UUID.zip"
