@@ -1,4 +1,5 @@
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
@@ -9,26 +10,29 @@ import type CopyousExtension from '../../../extension.js';
 import { registerClass } from '../../common/gjs.js';
 import { Icon } from '../../common/icons.js';
 import { ClipboardEntry } from '../../database/database.js';
+import { tryDecodeURI } from '../../misc/clipboard.js';
 import { ContentPreview } from '../components/contentPreview.js';
+import { MIN_LINE_HEIGHT } from '../components/label.js';
 import { SearchQuery } from '../searchEntry.js';
 import { ClipboardItem } from './clipboardItem.js';
-import { formatFile, getPathOrUri } from './fileItem.js';
+import { formatFile } from './fileItem.js';
 
-export function commonDirectory(files: Gio.File[]): Gio.File {
-	return files
-		.map((f) => f.get_parent())
-		.filter((f) => f !== null)
-		.reduce((common, file) => {
-			if (common.equal(file)) {
-				return common;
-			}
+/** The card is at most this tall, so more labels than this can never be shown */
+const MAX_FILE_LABELS = Math.ceil(1000 / MIN_LINE_HEIGHT) + 1;
 
-			while (!file.has_prefix(common)) {
-				common = common.get_parent()!;
-			}
+/** The URI of the deepest directory that contains every URI, or an empty string for different schemes or hosts */
+function commonPrefix(uris: string[]): string {
+	const isCommon = (prefix: string) => uris.every((uri) => uri.startsWith(prefix));
+	const [first = ''] = uris;
+	let prefix = first.slice(0, first.lastIndexOf('/') + 1);
+	while (!isCommon(prefix)) prefix = prefix.slice(0, prefix.slice(0, -1).lastIndexOf('/') + 1);
+	return prefix.endsWith('://') ? '' : prefix;
+}
 
-			return common;
-		});
+/** The deepest directory that contains every URI, or null if the URIs have no directory in common */
+export function commonDirectory(uris: string[]): Gio.File | null {
+	const prefix = commonPrefix(uris);
+	return prefix ? Gio.File.new_for_uri(prefix) : null;
 }
 
 @registerClass()
@@ -36,6 +40,8 @@ export class FilesPreview extends ContentPreview {
 	private readonly _files: St.BoxLayout;
 	private readonly _border: St.Widget;
 	private readonly _moreFiles: St.Label;
+
+	private readonly _names: string[];
 
 	constructor(files: string[]) {
 		super();
@@ -51,11 +57,11 @@ export class FilesPreview extends ContentPreview {
 		});
 		this.add_child(this._files);
 
-		for (const file of files) {
-			const label = new St.Label({
-				style_class: 'files-preview-item',
-				text: file.trim(),
-			});
+		this._names = files;
+
+		const shown = files.slice(0, MAX_FILE_LABELS);
+		for (const file of shown) {
+			const label = new St.Label({ style_class: 'files-preview-item', text: tryDecodeURI(file).trim() });
 			label.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
 			this._files.add_child(label);
 		}
@@ -115,7 +121,7 @@ export class FilesPreview extends ContentPreview {
 			}
 
 			// More files label
-			const n = this._files.get_n_children() - count;
+			const n = this._names.length - count;
 			this._moreFiles.text = count
 				? ngettext('%d more file', '%d more files', n).format(n)
 				: ngettext('%d file', '%d files', n).format(n);
@@ -133,45 +139,41 @@ export class FilesPreview extends ContentPreview {
 
 @registerClass()
 export class FilesItem extends ClipboardItem {
-	private readonly _files: string[];
-	private readonly _formattedFiles?: string[];
+	private _searchTexts: string[] | undefined;
+	private _inHome = false;
 
 	constructor(ext: CopyousExtension, entry: ClipboardEntry) {
 		super(ext, entry, Icon.Folder, _('Files'));
 
 		this.add_style_class_name('files-item');
 
-		const files: Gio.File[] = entry.content
-			.split('\n')
-			.map((f: string) => Gio.File.new_for_uri(f))
-			.filter((f) => getPathOrUri(f) !== null);
-		const common = commonDirectory(files);
+		const uris = entry.content.split('\n').filter((uri) => uri.length > 0);
+		const common = commonDirectory(uris);
+		const directory = common ? formatFile(common) : '';
 
 		const filePath = new St.Label({
 			style_class: 'files-item-path',
-			text: formatFile(common),
+			text: directory,
 		});
 		filePath.clutter_text.ellipsize = Pango.EllipsizeMode.START;
 		this._content.add_child(filePath);
 
-		const relativeFiles = files
-			.map((f) => {
-				try {
-					return common.get_relative_path(f);
-				} catch {
-					return f.get_uri();
-				}
-			})
-			.filter((f) => f !== null);
-		this._content.add_child(new FilesPreview(relativeFiles));
-
-		this._files = files.map((f) => getPathOrUri(f)?.toLowerCase() ?? '');
-		if (filePath.text.startsWith('~')) {
-			this._formattedFiles = files.map((f) => formatFile(f).toLowerCase());
-		}
+		const { length } = commonPrefix(uris);
+		const names = uris.map((uri) => uri.slice(length));
+		this._content.add_child(new FilesPreview(names));
+		this._inHome = directory.startsWith('~');
 	}
 
 	public override search(query: SearchQuery): void {
-		this.visible = query.matchesEntry(this.visible, this.entry, ...this._files, ...(this._formattedFiles ?? []));
+		if (!this._searchTexts) {
+			const home = `${GLib.get_home_dir()}/`;
+			// Without the scheme, or the query "file" would match every card
+			const paths = this.entry.content.split('\n').map((uri) => tryDecodeURI(uri).replace(/^file:\/\//, ''));
+			const homePaths = this._inHome ? paths.filter((path) => path.startsWith(home)) : [];
+			this._searchTexts = [...paths, ...homePaths.map((path) => `~/${path.slice(home.length)}`)].map((path) =>
+				path.toLowerCase(),
+			);
+		}
+		this.visible = query.matchesEntry(this.visible, this.entry, ...this._searchTexts);
 	}
 }

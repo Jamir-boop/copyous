@@ -27,9 +27,9 @@ import { SearchQuery } from '../searchEntry.js';
 import { ClipboardItem } from './clipboardItem.js';
 
 /** Gets the path of a file, or the URI if the path is not valid UTF-8 */
-export function getPathOrUri(file: Gio.File): string | null {
+export function getPathOrUri(file: Gio.File): string {
 	try {
-		return file.get_path();
+		return file.get_path() ?? file.get_uri();
 	} catch {
 		return file.get_uri();
 	}
@@ -43,7 +43,7 @@ export function formatFile(file: Gio.File): string {
 		// The path is not valid UTF-8
 	}
 
-	return getPathOrUri(file)!;
+	return getPathOrUri(file);
 }
 
 @registerClass()

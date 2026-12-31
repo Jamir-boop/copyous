@@ -118,15 +118,15 @@ export class NotificationManager {
 			}
 			case ItemType.File:
 			case ItemType.Files: {
-				const files = entry.content
+				const uris = entry.content
 					.trim()
 					.split('\n')
-					.map((f) => Gio.file_new_for_uri(f));
-				const common = files.length === 1 ? files[0]! : commonDirectory(files);
+					.filter((uri) => uri.length > 0);
+				const common = uris.length === 1 ? Gio.file_new_for_uri(uris[0]!) : commonDirectory(uris);
 
-				title = ngettext('Copied %d File', 'Copied %d Files', files.length).format(files.length);
-				body = getPathOrUri(common) ?? '';
-				gicon = loadIcon(this.ext, files.length === 1 ? Icon.File : Icon.Folder);
+				title = ngettext('Copied %d File', 'Copied %d Files', uris.length).format(uris.length);
+				body = common ? getPathOrUri(common) : '';
+				gicon = loadIcon(this.ext, uris.length === 1 ? Icon.File : Icon.Folder);
 				break;
 			}
 			case ItemType.Link:

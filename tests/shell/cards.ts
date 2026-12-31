@@ -1,6 +1,7 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
+import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
@@ -16,6 +17,7 @@ import type * as LabelModule from '../../src/lib/ui/components/label.js';
 import type { ClipboardItem } from '../../src/lib/ui/items/clipboardItem.js';
 import type { CodeItem } from '../../src/lib/ui/items/codeItem.js';
 import type { FileItem } from '../../src/lib/ui/items/fileItem.js';
+import type { FilesItem, FilesPreview } from '../../src/lib/ui/items/filesItem.js';
 import type { TextItem } from '../../src/lib/ui/items/textItem.js';
 import { waitForExtensionState } from './performance.js';
 
@@ -256,7 +258,94 @@ async function testCards(extension: CopyousExtension) {
 	await testEditDialog();
 	await testLongTexts();
 	testTextInfo();
+	async function testFiles() {
+		const { commonDirectory } = (await importModule('ui/items/filesItem.js')) as {
+			commonDirectory(uris: string[]): Gio.File | null;
+		};
+		assertEqual(
+			commonDirectory(['file:///home/a/Documents/work/a', 'file:///home/a/Documents/b'])?.get_path(),
+			'/home/a/Documents',
+			'Common directory of files in different order',
+		);
+		assertEqual(commonDirectory(['file:///', 'file:///tmp/a'])?.get_uri(), 'file:///', 'Root directory');
+		assertEqual(commonDirectory(['sftp://server/a', 'sftp://other/b']), null, 'Different hosts');
+		assertEqual(commonDirectory(['sftp://one/a', 'file:///tmp/a']), null, 'Different schemes');
+		assertEqual(commonDirectory(['/a', 'b']), null, 'Text that is not a URI');
+
+		const home = GLib.get_home_dir();
+		const names = Array.from({ length: 5000 }, (_, i) => `file://${home}/Documents/dir${i % 50}/file-${i}.txt`);
+		names[1] = `file://${home}/Documents/dir0/file-1.txt`;
+		let many!: ClipboardItem & FilesItem;
+		measure('A card with 5,000 files', () => {
+			many = addCard<FilesItem>(createEntry('Files', names.join('\n')));
+		});
+		const preview = many['_content'].get_children()[1] as FilesPreview;
+		assertEqual(preview['_names'].length, 5000, 'The file names are lost');
+		const labels = preview['_files'].get_n_children();
+		assert(labels > 0 && labels <= 126, `The card creates ${labels} labels`);
+		assertEqual((many['_content'].get_first_child() as St.Label).text, '~/Documents', 'Common directory');
+		extension.clipboardDialog!.open();
+		many.warm();
+		const shown = preview['_files'].get_children().filter((child: Clutter.Actor) => child.visible).length;
+		assertEqual(preview['_moreFiles'].text, `${5000 - shown} more files`, 'More files count');
+		extension.clipboardDialog!.close();
+
+		const card = addCard<FilesItem>(createEntry('Files', names.slice(0, 2).join('\n')));
+		assertEqual(
+			(card['_content'].get_first_child() as St.Label).text,
+			'~/Documents/dir0',
+			'Common directory of two files',
+		);
+		assertEqual(
+			(card['_content'].get_children()[1] as FilesPreview)['_files']
+				.get_children()
+				.map((child: St.Label) => child.text),
+			['file-0.txt', 'file-1.txt'],
+			'File names',
+		);
+
+		// GIO writes this URI without the escaped parentheses
+		const escaped = addCard<FilesItem>(createEntry('Files', 'file:///tmp/%28a%29/b\nfile:///tmp/%28a%29/c'));
+		assertEqual((escaped['_content'].get_children()[1] as FilesPreview)['_names'], ['b', 'c'], 'Escaped names');
+
+		const remote = addCard<FilesItem>(createEntry('Files', 'sftp://server/a\nsftp://server/b'));
+		const remotePath = (remote['_content'].get_first_child() as St.Label).text;
+		assert(remotePath.startsWith('sftp://server'), `Remote directory is ${remotePath}`);
+		assertEqual(
+			(remote['_content'].get_children()[1] as FilesPreview)['_files']
+				.get_children()
+				.map((child: St.Label) => child.text),
+			['a', 'b'],
+			'Remote file names',
+		);
+
+		const bad = addCard<FilesItem>(createEntry('Files', 'file:///tmp/caf%E9.txt\nfile:///tmp/caf%E9-2.txt'));
+		bad.search(dialog['_header'].searchEntry.searchQuery);
+		assert(
+			(bad['_content'].get_children()[1] as FilesPreview)['_files'].get_children()[0]!.text.includes('caf%E9'),
+			'A name that is not UTF-8 is unreadable',
+		);
+
+		const notes = addCard<FilesItem>(
+			createEntry(
+				'Files',
+				`file://${home}/Documents/notes/note-a.txt\nfile://${home}/Documents/notes/note-b.txt`,
+			),
+		);
+		dialog.open();
+		const searchEntry = dialog['_header'].searchEntry;
+		searchEntry.text = 'file';
+		await Scripting.sleep(50);
+		assert(!notes.visible, 'The query "file" matches every file card');
+		searchEntry.text = 'note-b';
+		await Scripting.sleep(50);
+		assert(notes.visible, 'The ~/ path is not searched');
+		searchEntry.text = '';
+		dialog.close();
+	}
+
 	await testLanguageDetection();
+	await testFiles();
 }
 
 export async function run() {

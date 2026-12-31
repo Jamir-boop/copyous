@@ -56,7 +56,7 @@ interface Copy {
 }
 
 /** Decodes a URI, or returns it unchanged if the file name is not valid UTF-8 */
-function tryDecodeURI(uri: string): string {
+export function tryDecodeURI(uri: string): string {
 	try {
 		return decodeURI(uri);
 	} catch {
