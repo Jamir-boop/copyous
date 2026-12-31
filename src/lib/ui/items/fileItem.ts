@@ -182,13 +182,19 @@ export class FileItem extends ClipboardItem {
 				this.configureVisibility();
 
 				if (this._filePreview instanceof TextPreview) {
-					this.ext.settings.connectObject('changed::tab-width', this.configureFilePreview.bind(this), this);
+					this.ext.settings.connectObject(
+						'changed::tab-width',
+						() => this.configureFilePreview().catch((error) => this.ext.logger.error(error)),
+						this,
+					);
 				} else if (this._filePreview instanceof ImagePreview) {
 					// Hover effect
 					this.bind_property('active', this._filePreview, 'active', GObject.BindingFlags.DEFAULT);
 				}
 			}
-		} else if (this._filePreview !== null) {
+		}
+
+		if (this._filePreview) {
 			if (this._filePreview instanceof TextPreview) {
 				this._filePreview.syntaxHighlighting = this.fileItemSettings.get_boolean('syntax-highlighting');
 				this._filePreview.showLineNumbers = this.fileItemSettings.get_boolean('show-line-numbers');
