@@ -1,10 +1,31 @@
 import Adw from 'gi://Adw';
 import GObject from 'gi://GObject';
+import Gio from 'gi://Gio';
 import Gtk from 'gi://Gtk';
+
+import { gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 import { registerClass } from '../common/gjs.js';
 import { Icon } from '../common/icons.js';
 import { KeysWithValue, SettingsKeys, TypedSettings } from '../common/settings.js';
+
+Gio._promisify(Adw.AlertDialog.prototype, 'choose');
+
+/** Asks to confirm an action. Closing the dialog, for example with Escape, cancels the action. */
+export async function confirmAction(
+	window: Adw.PreferencesWindow,
+	heading: string,
+	body: string,
+	label: string,
+	appearance: Adw.ResponseAppearance = Adw.ResponseAppearance.DESTRUCTIVE,
+): Promise<boolean> {
+	const dialog = new Adw.AlertDialog({ heading, body, close_response: 'cancel', default_response: 'cancel' });
+	dialog.add_response('cancel', _('Cancel'));
+	dialog.add_response('confirm', label);
+	dialog.set_response_appearance('confirm', appearance);
+
+	return (await dialog.choose(window, null)) === 'confirm';
+}
 
 @registerClass({
 	Properties: {

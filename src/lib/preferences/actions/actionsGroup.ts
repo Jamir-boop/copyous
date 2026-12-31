@@ -17,26 +17,13 @@ import {
 } from '../../common/actions.js';
 import { JsObjectWrapper, registerClass } from '../../common/gjs.js';
 import { Icon } from '../../common/icons.js';
-import { NestedListBox } from '../utils.js';
+import { NestedListBox, confirmAction } from '../utils.js';
 import { AddActionDialog, EditActionDialog, TypesBox } from './actionDialog.js';
 import { AddActionSubmenuDialog, EditActionSubmenuDialog } from './actionSubMenuDialog.js';
 
 Gio._promisify(Adw.AlertDialog.prototype, 'choose');
 
 const ShortcutLabel = ('ShortcutLabel' in Gtk && !('ShortcutLabel' in Adw) ? (Gtk as typeof Adw) : Adw).ShortcutLabel;
-
-@registerClass()
-class DeleteDialog extends Adw.AlertDialog {
-	constructor(props: Partial<Adw.AlertDialog.ConstructorProps>) {
-		super(props);
-
-		this.add_response('cancel', _('Cancel'));
-		this.add_response('delete', _('Delete'));
-		this.close_response = 'delete';
-		this.default_response = 'cancel';
-		this.set_response_appearance('delete', Adw.ResponseAppearance.DESTRUCTIVE);
-	}
-}
 
 @registerClass({
 	Properties: {
@@ -176,15 +163,13 @@ class ActionSubmenuRow extends ActionSubmenuRowBase {
 	}
 
 	private async delete() {
-		const deleteSubmenuDialog = new DeleteDialog({
-			heading: _('Delete Submenu?'),
-			body: _('Deleting the submenu will delete all actions in the submenu'),
-		});
-
-		const response = await deleteSubmenuDialog.choose(this.window, null);
-		if (response !== 'delete') return;
-
-		this.emit('delete');
+		const confirmed = await confirmAction(
+			this.window,
+			_('Delete Submenu?'),
+			_('Deleting the submenu will delete all actions in the submenu'),
+			_('Delete'),
+		);
+		if (confirmed) this.emit('delete');
 	}
 
 	private configureDragAndDrop() {
@@ -443,12 +428,8 @@ class ActionRow extends ActionRowBase {
 	}
 
 	private async delete() {
-		const deleteActionDialog = new DeleteDialog({ heading: _('Delete Action?') });
-
-		const response = await deleteActionDialog.choose(this.window, null);
-		if (response !== 'delete') return;
-
-		this.emit('delete');
+		const confirmed = await confirmAction(this.window, _('Delete Action?'), '', _('Delete'));
+		if (confirmed) this.emit('delete');
 	}
 
 	private configureDragAndDrop() {

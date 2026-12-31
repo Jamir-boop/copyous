@@ -1,5 +1,4 @@
 import Adw from 'gi://Adw';
-import Gio from 'gi://Gio';
 import Gtk from 'gi://Gtk';
 
 import { gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
@@ -8,36 +7,9 @@ import Preferences from '../../../prefs.js';
 import { ActionConfig, countDifference, defaultConfig, mergeConfig, saveConfig } from '../../common/actions.js';
 import { registerClass } from '../../common/gjs.js';
 import { Icon } from '../../common/icons.js';
+import { confirmAction } from '../utils.js';
 import { ActionDefaultsPage } from './actionDefaults.js';
 import { ActionsGroup } from './actionsGroup.js';
-
-Gio._promisify(Adw.AlertDialog.prototype, 'choose');
-
-@registerClass()
-class ResetDialog extends Adw.AlertDialog {
-	constructor(props: Partial<Adw.AlertDialog.ConstructorProps>) {
-		super(props);
-
-		this.add_response('cancel', _('Cancel'));
-		this.add_response('reset', _('Reset'));
-		this.close_response = 'reset';
-		this.default_response = 'cancel';
-		this.set_response_appearance('reset', Adw.ResponseAppearance.DESTRUCTIVE);
-	}
-}
-
-@registerClass()
-class RestoreDialog extends Adw.AlertDialog {
-	constructor(props: Partial<Adw.AlertDialog.ConstructorProps>) {
-		super(props);
-
-		this.add_response('cancel', _('Cancel'));
-		this.add_response('restore', _('Restore'));
-		this.close_response = 'restore';
-		this.default_response = 'cancel';
-		this.set_response_appearance('restore', Adw.ResponseAppearance.SUGGESTED);
-	}
-}
 
 @registerClass()
 export class ActionsPage extends Adw.PreferencesPage {
@@ -112,15 +84,16 @@ export class ActionsPage extends Adw.PreferencesPage {
 	}
 
 	private async restore() {
-		const resetDialog = new RestoreDialog({
-			heading: _('Restore Built-In Actions?'),
-			body: _(
+		const confirmed = await confirmAction(
+			this.window,
+			_('Restore Built-In Actions?'),
+			_(
 				'Restoring the built-in actions will restore built-in actions that were removed. Custom actions will remain unchanged',
 			),
-		});
-
-		const response = await resetDialog.choose(this.window, null);
-		if (response !== 'restore') return;
+			_('Restore'),
+			Adw.ResponseAppearance.SUGGESTED,
+		);
+		if (!confirmed) return;
 
 		this._config = mergeConfig(this._config, defaultConfig(this.prefs));
 		saveConfig(this.prefs, this._config, true);
@@ -131,13 +104,13 @@ export class ActionsPage extends Adw.PreferencesPage {
 	}
 
 	private async reset() {
-		const resetDialog = new ResetDialog({
-			heading: _('Reset Actions?'),
-			body: _('Resetting the actions will delete all custom actions'),
-		});
-
-		const response = await resetDialog.choose(this.window, null);
-		if (response !== 'reset') return;
+		const confirmed = await confirmAction(
+			this.window,
+			_('Reset Actions?'),
+			_('Resetting the actions will delete all custom actions'),
+			_('Reset'),
+		);
+		if (!confirmed) return;
 
 		this._config = defaultConfig(this.prefs);
 		saveConfig(this.prefs, this._config, true);
