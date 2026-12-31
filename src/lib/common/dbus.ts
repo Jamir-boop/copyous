@@ -42,10 +42,7 @@ export class DbusService extends GObject.Object implements DBusInterface {
 
 	private dbus: Gio.DBusExportedObject | undefined;
 	private ownerId: number;
-	private confirmedLogoutId: number = -1;
-	private confirmedRebootId: number = -1;
-	private confirmedShutdownId: number = -1;
-	private prepareForShutdownId: number = -1;
+	private signalIds: [bus: Gio.DBusConnection, id: number][] = [];
 
 	constructor() {
 		super();
@@ -92,58 +89,40 @@ export class DbusService extends GObject.Object implements DBusInterface {
 	}
 
 	private registerSignals() {
-		this.confirmedLogoutId = Gio.DBus.session.signal_subscribe(
-			null,
-			'org.gnome.SessionManager.EndSessionDialog',
-			'ConfirmedLogout',
-			'/org/gnome/SessionManager/EndSessionDialog',
-			null,
-			Gio.DBusSignalFlags.NONE,
-			() => this.emit('clear-history', -1),
-		);
+		const clearHistory = () => this.emit('clear-history', -1);
+		const signals: [bus: Gio.DBusConnection, name: string, path: string, member: string][] = [
+			[
+				Gio.DBus.session,
+				'org.gnome.SessionManager.EndSessionDialog',
+				'/org/gnome/SessionManager/EndSessionDialog',
+				'ConfirmedLogout',
+			],
+			[
+				Gio.DBus.session,
+				'org.gnome.SessionManager.EndSessionDialog',
+				'/org/gnome/SessionManager/EndSessionDialog',
+				'ConfirmedReboot',
+			],
+			[
+				Gio.DBus.session,
+				'org.gnome.SessionManager.EndSessionDialog',
+				'/org/gnome/SessionManager/EndSessionDialog',
+				'ConfirmedShutdown',
+			],
+			[Gio.DBus.system, 'org.freedesktop.login1.Manager', '/org/freedesktop/login1', 'PrepareForShutdown'],
+		];
 
-		this.confirmedRebootId = Gio.DBus.session.signal_subscribe(
-			null,
-			'org.gnome.SessionManager.EndSessionDialog',
-			'ConfirmedReboot',
-			'/org/gnome/SessionManager/EndSessionDialog',
-			null,
-			Gio.DBusSignalFlags.NONE,
-			() => this.emit('clear-history', -1),
-		);
-
-		this.confirmedShutdownId = Gio.DBus.session.signal_subscribe(
-			null,
-			'org.gnome.SessionManager.EndSessionDialog',
-			'ConfirmedShutdown',
-			'/org/gnome/SessionManager/EndSessionDialog',
-			null,
-			Gio.DBusSignalFlags.NONE,
-			() => this.emit('clear-history', -1),
-		);
-
-		this.prepareForShutdownId = Gio.DBus.system.signal_subscribe(
-			null,
-			'org.freedesktop.login1.Manager',
-			'PrepareForShutdown',
-			'/org/freedesktop/login1',
-			null,
-			Gio.DBusSignalFlags.NONE,
-			() => this.emit('clear-history', -1),
-		);
+		this.signalIds = signals.map(([bus, name, path, member]) => [
+			bus,
+			bus.signal_subscribe(null, name, member, path, null, Gio.DBusSignalFlags.NONE, clearHistory),
+		]);
 	}
 
 	private unregisterSignals() {
 		if (this.ownerId >= 0) Gio.DBus.unown_name(this.ownerId);
-		if (this.confirmedLogoutId >= 0) Gio.DBus.session.signal_unsubscribe(this.confirmedLogoutId);
-		if (this.confirmedRebootId >= 0) Gio.DBus.session.signal_unsubscribe(this.confirmedRebootId);
-		if (this.confirmedShutdownId >= 0) Gio.DBus.session.signal_unsubscribe(this.confirmedShutdownId);
-		if (this.prepareForShutdownId >= 0) Gio.DBus.system.signal_unsubscribe(this.prepareForShutdownId);
-
 		this.ownerId = -1;
-		this.confirmedLogoutId = -1;
-		this.confirmedRebootId = -1;
-		this.confirmedShutdownId = -1;
-		this.prepareForShutdownId = -1;
+
+		for (const [bus, id] of this.signalIds) bus.signal_unsubscribe(id);
+		this.signalIds = [];
 	}
 }
