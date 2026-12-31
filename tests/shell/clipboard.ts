@@ -2,13 +2,14 @@ import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
 import type { HLJSApi } from 'highlight.js';
 
 import type CopyousExtension from '../../src/extension.js';
 import type { ClipboardEntry } from '../../src/lib/database/database.js';
-import { waitForExtensionState } from './performance.js';
+import { UUID, waitForExtensionState } from './performance.js';
 
 export const METRICS = {};
 
@@ -35,9 +36,10 @@ const fakeHljs = {
 	},
 } as unknown as HLJSApi;
 
-function copy(text: string) {
+function copy(text: string): Meta.SelectionSource {
 	const source = Meta.SelectionSourceMemory.new('text/plain;charset=utf-8', new TextEncoder().encode(text));
 	Shell.Global.get().display.get_selection().set_owner(Meta.SelectionType.SELECTION_CLIPBOARD, source);
+	return source;
 }
 
 function longCode(name: string): string {
@@ -194,6 +196,18 @@ async function testClipboard(extension: CopyousExtension) {
 	copy(secret);
 	await expectSaved('Incognito content offered again', start, []);
 
+	// The same content is offered again, but it is read after a newer copy
+	expected = [shortText('newer than the secret')];
+	manager['getContent'] = async (...args: unknown[]) => {
+		const content: unknown = await getContent(...args);
+		await Scripting.sleep(200);
+		return content;
+	};
+	copy(secret);
+	manager['getContent'] = getContent;
+	copy(expected[0]!);
+	await expectSaved('Incognito content read late', start, expected);
+
 	// Destroy, last because the extension no longer has a clipboard manager afterwards
 	start = emitted.length;
 	detectionSteps = 0;
@@ -223,17 +237,83 @@ async function testClipboard(extension: CopyousExtension) {
 	}
 }
 
+/** Cases in which the extension is disabled and enabled again, which also happens when the screen is locked */
+async function testRestart(extension: CopyousExtension) {
+	const { settings, clipboardManager } = extension;
+	const selection = Shell.Global.get().display.get_selection();
+	const clipboardType = Meta.SelectionType.SELECTION_CLIPBOARD;
+
+	const history = () =>
+		[...(extension['entryTracker']?.['_entries'].values() ?? [])].filter((entry) => entry.content.includes(RUN_ID));
+	const count = (text: string) => history().filter((entry) => entry.content === text).length;
+
+	async function disable() {
+		Main.extensionManager.disableExtension(UUID);
+		await waitFor(() => !extension.clipboardManager, 'the extension was not disabled');
+	}
+
+	async function enable() {
+		Main.extensionManager.enableExtension(UUID);
+		await waitFor(() => history().length > 0, 'the history was not loaded');
+	}
+
+	/** Makes the app that owns the clipboard close, after which Mutter offers its own copy of the text */
+	function closeApp(source: Meta.SelectionSource) {
+		selection.unset_owner(clipboardType, source);
+		if (selection.get_mimetypes(clipboardType).length === 0) throw new Error('Mutter did not offer the text again');
+	}
+
+	/** Checks that a secret is not saved, the copies are handled in order so a later copy shows that it is handled */
+	async function expectNotSaved(name: string, secret: string) {
+		const text = shortText(`after ${name}`);
+		copy(text);
+		await waitFor(() => count(text) > 0, `${name}: a new copy after the extension was enabled was not saved`);
+		if (count(secret) > 0) throw new Error(`${name}: the text that was copied in incognito mode was saved`);
+	}
+
+	// Incognito text that is offered again by the app, and by Mutter when the app closes
+	settings.set_boolean('incognito', true);
+	let secret = shortText('secret before lock');
+	copy(secret);
+	await Scripting.sleep(200);
+	await disable();
+	await enable();
+	settings.set_boolean('incognito', false);
+	await Scripting.sleep(200);
+	let source = copy(secret);
+	await Scripting.sleep(200);
+	closeApp(source);
+	await expectNotSaved('offered again after lock', secret);
+
+	// The app closes before it has sent the text to the enabled extension, so the extension does not know the text
+	settings.set_boolean('incognito', true);
+	secret = shortText('secret of slow app');
+	source = copy(secret);
+	await Scripting.sleep(200);
+	await disable();
+	const prototype = Object.getPrototypeOf(clipboardManager) as Record<string, unknown>;
+	const getContent = prototype['getContent'];
+	prototype['getContent'] = () => Scripting.sleep(300).then(() => null);
+	await enable();
+	prototype['getContent'] = getContent;
+	settings.set_boolean('incognito', false);
+	closeApp(source);
+	await expectNotSaved('closed before the first read', secret);
+}
+
 export async function run() {
 	const extension = await waitForExtensionState();
-	const incognito = extension.settings.get_boolean('incognito');
+	const settings = extension.settings;
+	const incognito = settings.get_boolean('incognito');
 	const hljs = extension.hljs;
 
 	try {
 		extension.hljs = fakeHljs;
 		await testClipboard(extension);
+		await testRestart(extension);
 	} finally {
 		onDetectionStep = undefined;
 		extension.hljs = hljs;
-		extension.settings.set_boolean('incognito', incognito);
+		settings.set_boolean('incognito', incognito);
 	}
 }

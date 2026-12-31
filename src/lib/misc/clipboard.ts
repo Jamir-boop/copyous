@@ -18,8 +18,7 @@ import { detectLanguage } from './languageDetection.js';
 
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
 Gio._promisify(Gio.File.prototype, 'replace_contents_async');
-Gio._promisify(Gio.MemoryOutputStream.prototype, 'splice_async');
-Gio._promisify(Meta.SelectionSource.prototype, 'read_async');
+Gio._promisify(Meta.Selection.prototype, 'transfer_async');
 
 const MimeTypes = {
 	Text: ['text/plain;charset=utf-8', 'UTF8_STRING', 'text/plain', 'STRING'],
@@ -43,6 +42,15 @@ type ClipboardContent =
 	| { type: (typeof ContentType)['Text']; text: string }
 	| { type: (typeof ContentType)['Image']; mimetype: string; data: Uint8Array; checksum: string }
 	| { type: (typeof ContentType)['File']; paths: string[]; operation: FileOperation };
+
+interface Copy {
+	/** Increases with each copy */
+	serial: number;
+	save: boolean;
+
+	/** Whether the copy before this one was allowed to be saved */
+	previousSave: boolean;
+}
 
 function contentChecksum(content: ClipboardContent): string | null {
 	switch (content.type) {
@@ -104,6 +112,12 @@ export class ClipboardManager extends GObject.Object {
 	private copySerial: number = 0;
 	private prevSerial: number = 0;
 
+	/** The last copy, content from before the extension was enabled is not saved. */
+	private lastCopy: Copy = { serial: 0, save: false, previousSave: false };
+
+	/** Checksum of the last content that must not be saved. */
+	private unsavedChecksum: string | null = null;
+
 	/** Saves the copied items one after the other. */
 	private saveQueue: Promise<void> = Promise.resolve();
 	private waitId: number = -1;
@@ -122,7 +136,13 @@ export class ClipboardManager extends GObject.Object {
 		this.selection = global.display.get_selection();
 		this.clipboard = St.Clipboard.get_default();
 
-		this.signalId = this.selection.connect('owner-changed', this.ownerChanged.bind(this));
+		// Runs after the handler of Mutter, see ownerChanged
+		this.signalId = this.selection.connect_after('owner-changed', this.ownerChanged.bind(this));
+
+		// The current content can be a secret that was copied before the screen was locked. It is only read to set the
+		// previous clipboard item, so that it is not saved when it is offered again.
+		const mimeTypes = this.selection.get_mimetypes(Meta.SelectionType.SELECTION_CLIPBOARD);
+		void this.readContent(mimeTypes, this.lastCopy);
 	}
 
 	public destroy() {
@@ -290,18 +310,27 @@ export class ClipboardManager extends GObject.Object {
 		selectionSource: Meta.SelectionSource | null,
 	) {
 		try {
-			if (selectionSource === null) return;
 			if (selectionType !== Meta.SelectionType.SELECTION_CLIPBOARD) return;
+
+			if (selectionSource === null) {
+				// When an app closes, Mutter offers its own copy of the content while it handles this signal. In that case
+				// the last copy is not a new one, so it is only saved if the original was allowed to be saved.
+				if (this.selection.get_mimetypes(selectionType).length > 0) {
+					this.lastCopy.save &&= this.lastCopy.previousSave;
+				}
+				return;
+			}
 
 			// Check this at the time of the copy, since incognito mode and the focused window can change while reading
 			const mimeTypes = selectionSource.get_mimetypes();
-			const shouldSave = this.shouldSave(mimeTypes);
+			const save = this.shouldSave(mimeTypes);
+			this.lastCopy = { serial: ++this.copySerial, save, previousSave: this.lastCopy.save };
 
 			// Content that should not be saved is still read to set the previous clipboard item.
 			// This ensures that content copied in incognito mode is not saved to history
 			// after copying an item after exiting incognito mode.
-			const content = this.readContent(selectionSource, mimeTypes, ++this.copySerial);
-			if (shouldSave) this.enqueue(content);
+			const content = this.readContent(mimeTypes, this.lastCopy);
+			if (save) this.enqueue(content);
 		} catch (e) {
 			this.ext.logger.error(e);
 		}
@@ -311,21 +340,21 @@ export class ClipboardManager extends GObject.Object {
 	 * Reads the content and updates the previous clipboard item
 	 * @returns The content or null if there is nothing new to save
 	 */
-	private async readContent(
-		selectionSource: Meta.SelectionSource,
-		mimeTypes: readonly string[],
-		serial: number,
-	): Promise<ClipboardContent | null> {
+	private async readContent(mimeTypes: readonly string[], copy: Copy): Promise<ClipboardContent | null> {
 		try {
-			const content = await this.getContent(selectionSource, mimeTypes);
+			const content = await this.getContent(mimeTypes);
 			if (!content || this.destroyed) return null;
-
-			// A newer copy already set the previous clipboard item, but this copy must still be saved
-			if (serial < this.prevSerial) return content;
-			this.prevSerial = serial;
 
 			const checksum = contentChecksum(content);
 			if (!checksum) return null;
+			if (!copy.save) this.unsavedChecksum = checksum;
+
+			// A newer copy already set the previous clipboard item, but this copy must still be saved unless it is
+			// content that must not be saved and that is offered again
+			if (copy.serial < this.prevSerial) {
+				return copy.save && checksum !== this.unsavedChecksum ? content : null;
+			}
+			this.prevSerial = copy.serial;
 
 			// Check duplicate
 			if (this.prevClipboard) {
@@ -342,7 +371,7 @@ export class ClipboardManager extends GObject.Object {
 			}
 
 			this.prevClipboard = [content.type, checksum];
-			return content;
+			return copy.save ? content : null;
 		} catch (e) {
 			if (!this.destroyed) this.ext.logger.error(e);
 			return null;
@@ -416,21 +445,13 @@ export class ClipboardManager extends GObject.Object {
 		this.resolveWait = undefined;
 	}
 
-	private async getContent(
-		selectionSource: Meta.SelectionSource,
-		mimeTypes: readonly string[],
-	): Promise<ClipboardContent | null> {
-		async function getBytes(mimeType: string): Promise<Uint8Array<ArrayBufferLike>> {
-			const source = await selectionSource.read_async(mimeType, null);
+	private async getContent(mimeTypes: readonly string[]): Promise<ClipboardContent | null> {
+		const getBytes = async (mimeType: string): Promise<Uint8Array<ArrayBufferLike>> => {
 			const out = Gio.MemoryOutputStream.new_resizable();
-			await out.splice_async(
-				source,
-				Gio.OutputStreamSpliceFlags.CLOSE_SOURCE | Gio.OutputStreamSpliceFlags.CLOSE_TARGET,
-				GLib.PRIORITY_DEFAULT,
-				null,
-			);
+			await this.selection.transfer_async(Meta.SelectionType.SELECTION_CLIPBOARD, mimeType, -1, out, null);
+			out.close(null);
 			return out.steal_as_bytes().toArray();
-		}
+		};
 
 		// Image
 		const imageMimeType = MimeTypes.Image.find((value) => mimeTypes.includes(value));

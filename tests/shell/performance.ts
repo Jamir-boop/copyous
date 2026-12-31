@@ -17,7 +17,7 @@ export const METRICS = {
 	},
 };
 
-const UUID = 'copyous@boerdereinar.dev';
+export const UUID = 'copyous@boerdereinar.dev';
 
 export async function waitForExtensionState(): Promise<CopyousExtension> {
 	for (let i = 0; i < 50; i++) {
