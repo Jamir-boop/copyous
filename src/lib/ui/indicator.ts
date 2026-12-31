@@ -24,6 +24,9 @@ import { ClipboardHistory, IndicatorDisplay } from '../common/settings.js';
 import { ClipboardEntry } from '../database/database.js';
 import { VERSION } from '../misc/compatibility.js';
 
+/** Long text is cut before it reaches the panel, which would lay it out character by character */
+const MAX_LABEL_LENGTH = 200;
+
 @registerClass({
 	Signals: {
 		'clear-history': {
@@ -181,7 +184,7 @@ export class ClipboardIndicator extends PanelMenu.Button {
 			case ItemType.Code:
 			case ItemType.Link:
 			case ItemType.Character:
-				this.showText(entry.content.split('\n')[0] ?? '');
+				this.showText(entry.content);
 				break;
 			case ItemType.Image:
 				this.showImageFile(Gio.File.new_for_uri(entry.content));
@@ -203,7 +206,7 @@ export class ClipboardIndicator extends PanelMenu.Button {
 				break;
 			}
 			case ItemType.Color: {
-				const color = Color.parse(entry.content)?.hex();
+				const color = Color.parse(entry.content.trim())?.hex();
 				if (!color) return;
 
 				const pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, false, 8, 32, 32);
@@ -219,7 +222,7 @@ export class ClipboardIndicator extends PanelMenu.Button {
 		const label = new St.Label({
 			style_class: 'indicator-label',
 			y_align: Clutter.ActorAlign.CENTER,
-			text,
+			text: text.split('\n', 1)[0]!.slice(0, MAX_LABEL_LENGTH),
 		});
 		label.clutter_text.ellipsize = start ? Pango.EllipsizeMode.START : Pango.EllipsizeMode.END;
 		this.previewWidget = label;
