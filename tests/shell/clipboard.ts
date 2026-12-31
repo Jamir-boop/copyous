@@ -121,6 +121,11 @@ async function testClipboard(extension: CopyousExtension) {
 	copy(expected[0]!);
 	await expectSaved('Duplicate copy', start, expected);
 
+	// The first entry of an empty JSON or in-memory history has id 0
+	const first = history()[0]!.content;
+	copy(first);
+	await expectNewest('Copy of the first entry', first);
+
 	// Texts that differ only after a character of more than one byte
 	start = emitted.length;
 	expected = [shortText('canción 1'), shortText('canción 2')];

@@ -203,7 +203,7 @@ export class ClipboardEntryTracker {
 		metadata: Metadata | null = null,
 	): Promise<ClipboardEntry | null> {
 		const id = await this._database?.selectConflict({ type, content });
-		if (id) {
+		if (id != null) {
 			// Check if the entry is already tracked
 			const trackedEntry = this._entries.get(id);
 			if (trackedEntry) {
