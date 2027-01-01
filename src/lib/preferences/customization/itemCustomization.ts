@@ -7,7 +7,7 @@ import { gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensio
 import Preferences from '../../../prefs.js';
 import { registerClass } from '../../common/gjs.js';
 import { CopyousSettings } from '../../common/settings.js';
-import { makeResettable } from '../utils.js';
+import { bind_spin, makeResettable } from '../utils.js';
 
 @registerClass()
 export class ItemCustomization extends Adw.PreferencesGroup {
@@ -59,10 +59,10 @@ export class ItemCustomization extends Adw.PreferencesGroup {
 		this.add(tabWidth);
 
 		const settings: CopyousSettings = prefs.getSettings();
-		settings.bind('item-width', itemWidth, 'value', Gio.SettingsBindFlags.DEFAULT);
-		settings.bind('item-height', itemHeight, 'value', Gio.SettingsBindFlags.DEFAULT);
+		bind_spin(settings, 'item-width', itemWidth);
+		bind_spin(settings, 'item-height', itemHeight);
 		settings.bind('dynamic-item-height', dynamicHeight, 'active', Gio.SettingsBindFlags.DEFAULT);
-		settings.bind('tab-width', tabWidth, 'value', Gio.SettingsBindFlags.DEFAULT);
+		bind_spin(settings, 'tab-width', tabWidth);
 
 		dynamicHeight.sensitive = settings.get_enum('clipboard-orientation') === 1;
 		settings.connect(

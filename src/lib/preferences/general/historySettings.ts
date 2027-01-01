@@ -12,7 +12,7 @@ import { registerClass } from '../../common/gjs.js';
 import { Icon } from '../../common/icons.js';
 import { CopyousSettings, DatabaseBackend, bind_enum } from '../../common/settings.js';
 import { GdaDialog, checkGda } from '../dependencies/dependencies.js';
-import { makeResettable } from '../utils.js';
+import { bind_spin, makeResettable } from '../utils.js';
 
 Gio._promisify(Gtk.FileDialog.prototype, 'open', 'open_finish');
 
@@ -159,8 +159,8 @@ export class HistorySettings extends Adw.PreferencesGroup {
 		this._settings = prefs.getSettings();
 		this._settings.bind('database-location', this, 'database-location', Gio.SettingsBindFlags.DEFAULT);
 		bind_enum(this._settings, 'clipboard-history', this._clipboardHistory, 'selected');
-		this._settings.bind('history-length', historyLength, 'value', Gio.SettingsBindFlags.DEFAULT);
-		this._settings.bind('history-time', timeLimit, 'value', Gio.SettingsBindFlags.DEFAULT);
+		bind_spin(this._settings, 'history-length', historyLength);
+		bind_spin(this._settings, 'history-time', timeLimit);
 
 		makeResettable(this._databaseLocation, this._settings, 'database-location');
 		makeResettable(this._clipboardHistory, this._settings, 'clipboard-history');

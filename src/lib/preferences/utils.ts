@@ -1,4 +1,5 @@
 import Adw from 'gi://Adw';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gio from 'gi://Gio';
 import Gtk from 'gi://Gtk';
@@ -63,6 +64,41 @@ export class NestedListBox extends Adw.PreferencesRow {
 	}
 }
 
+/** The spin rows by key. A row can have a value that is not written yet. */
+const spinRows = new Map<string, { row: Adw.SpinRow; write: () => void }>();
+
+/** Binds a spin row. Every change rebuilds the items in the shell, so this only writes the last step. */
+export function bind_spin<T, TEnum extends { [K in KeysWithValue<T, 'enum'> | KeysWithValue<T, 'flags'>]: unknown }>(
+	settings: TypedSettings<T, TEnum>,
+	key: KeysWithValue<T, 'int'>,
+	row: Adw.SpinRow,
+) {
+	let timer = 0;
+
+	function write() {
+		if (timer) GLib.source_remove(timer);
+		timer = 0;
+		if (row.value !== settings.get_int(key)) settings.set_int(key, row.value);
+	}
+
+	settings.bind(key, row, 'value', Gio.SettingsBindFlags.GET);
+	row.connect('notify::value', () => {
+		if (timer) GLib.source_remove(timer);
+		timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => {
+			timer = 0;
+			write();
+			return GLib.SOURCE_REMOVE;
+		});
+	});
+	spinRows.set(key, { row, write });
+}
+
+/** Writes the spin rows that are still waiting. Call this before the window closes. */
+export function writeSpinRows() {
+	spinRows.forEach(({ write }) => write());
+	spinRows.clear();
+}
+
 interface Row {
 	add_suffix(child: Gtk.Widget): void;
 }
@@ -76,7 +112,10 @@ export function makeResettable<
 	if (defaultValues.some((value) => value === null)) return row;
 
 	function isDefault() {
-		return keys.every((key, i) => settings.get_value(key).equal(defaultValues[i]!));
+		return keys.every((key, i) => {
+			const spin = spinRows.get(key)?.row;
+			return spin ? spin.value === defaultValues[i]!.unpack() : settings.get_value(key).equal(defaultValues[i]!);
+		});
 	}
 
 	const separator = new Gtk.Separator({
@@ -100,10 +139,17 @@ export function makeResettable<
 	});
 	row.add_suffix(resetButton);
 
-	resetButton.connect('clicked', () => keys.forEach((key) => settings.reset(key)));
+	resetButton.connect('clicked', () => {
+		keys.forEach((key, i) => {
+			settings.reset(key);
+			// The setting does not change if the value of the row was not written yet
+			spinRows.get(key)?.row.set_value(defaultValues[i]!.unpack() as number);
+		});
+	});
 
 	for (const key of keys) {
 		settings.connect(`changed::${key}`, () => (resetButton.sensitive = !isDefault()));
+		spinRows.get(key)?.row.connect('notify::value', () => (resetButton.sensitive = !isDefault()));
 	}
 
 	return row;

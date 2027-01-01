@@ -35,6 +35,7 @@ import {
 	SearchScrollShortcuts,
 	SearchShortcuts,
 } from './lib/preferences/shortcuts/searchShortcuts.js';
+import { writeSpinRows } from './lib/preferences/utils.js';
 
 function findHeaderBar(window: Adw.PreferencesWindow): Adw.HeaderBar | null {
 	// Depth first search for the header bar
@@ -143,6 +144,8 @@ export default class Preferences extends ExtensionPreferences {
 		const provider = new Gtk.CssProvider();
 		provider.load_from_resource('/org/gnome/Shell/Extensions/copyous/style.css');
 		Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+
+		window.connect('close-request', () => writeSpinRows());
 
 		// Unregister resources
 		window.connect('destroy', () => {

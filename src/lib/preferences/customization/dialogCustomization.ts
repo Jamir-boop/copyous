@@ -7,7 +7,7 @@ import { gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensio
 import Preferences from '../../../prefs.js';
 import { registerClass } from '../../common/gjs.js';
 import { CopyousSettings, bind_enum } from '../../common/settings.js';
-import { makeResettable } from '../utils.js';
+import { bind_spin, makeResettable } from '../utils.js';
 
 @registerClass()
 export class DialogCustomization extends Adw.PreferencesGroup {
@@ -130,11 +130,11 @@ export class DialogCustomization extends Adw.PreferencesGroup {
 		bind_enum(settings, 'clipboard-orientation', this._orientation, 'selected');
 		bind_enum(settings, 'clipboard-position-vertical', this._verticalPosition, 'selected');
 		bind_enum(settings, 'clipboard-position-horizontal', this._horizontalPosition, 'selected');
-		settings.bind('clipboard-size', this._size, 'value', Gio.SettingsBindFlags.DEFAULT);
-		settings.bind('clipboard-margin-top', topMargin, 'value', Gio.SettingsBindFlags.DEFAULT);
-		settings.bind('clipboard-margin-right', rightMargin, 'value', Gio.SettingsBindFlags.DEFAULT);
-		settings.bind('clipboard-margin-bottom', bottomMargin, 'value', Gio.SettingsBindFlags.DEFAULT);
-		settings.bind('clipboard-margin-left', leftMargin, 'value', Gio.SettingsBindFlags.DEFAULT);
+		bind_spin(settings, 'clipboard-size', this._size);
+		bind_spin(settings, 'clipboard-margin-top', topMargin);
+		bind_spin(settings, 'clipboard-margin-right', rightMargin);
+		bind_spin(settings, 'clipboard-margin-bottom', bottomMargin);
+		bind_spin(settings, 'clipboard-margin-left', leftMargin);
 		settings.bind('auto-hide-search', autoHideSearch, 'active', Gio.SettingsBindFlags.DEFAULT);
 		settings.bind('show-scrollbar', showScrollbar, 'active', Gio.SettingsBindFlags.DEFAULT);
 

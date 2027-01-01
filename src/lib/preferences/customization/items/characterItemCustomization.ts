@@ -6,6 +6,7 @@ import { gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensio
 
 import Preferences from '../../../../prefs.js';
 import { registerClass } from '../../../common/gjs.js';
+import { bind_spin } from '../../utils.js';
 
 @registerClass()
 export class CharacterItemCustomization extends Adw.ExpanderRow {
@@ -30,7 +31,7 @@ export class CharacterItemCustomization extends Adw.ExpanderRow {
 
 		// Bind properties
 		const settings = prefs.getSettings().get_child('character-item');
-		settings.bind('max-characters', maxCharacters, 'value', Gio.SettingsBindFlags.DEFAULT);
+		bind_spin(settings, 'max-characters', maxCharacters);
 		settings.bind('show-unicode', showUnicode, 'active', Gio.SettingsBindFlags.DEFAULT);
 	}
 }
