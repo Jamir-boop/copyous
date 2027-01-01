@@ -25,7 +25,7 @@ import type { FilesItem, FilesPreview } from '../../src/lib/ui/items/filesItem.j
 import type { ImageItem } from '../../src/lib/ui/items/imageItem.js';
 import type { LinkItem } from '../../src/lib/ui/items/linkItem.js';
 import type { TextItem } from '../../src/lib/ui/items/textItem.js';
-import { waitForExtensionState } from './performance.js';
+import { waitFor, waitForExtensionState } from './performance.js';
 
 export const METRICS = {};
 
@@ -52,17 +52,6 @@ function writeFile(name: string, content: string | Uint8Array): string {
 	const path = GLib.build_filenamev([GLib.get_user_cache_dir(), name]);
 	GLib.file_set_contents(path, content);
 	return GLib.filename_to_uri(path, null);
-}
-
-async function waitFor(condition: () => boolean, message: string) {
-	for (let i = 0; i < 500; i++) {
-		if (condition()) return;
-
-		// eslint-disable-next-line no-await-in-loop
-		await Scripting.sleep(20);
-	}
-
-	throw new Error(`Timed out: ${message}`);
 }
 
 /** The general settings that change the cards */
@@ -230,7 +219,11 @@ async function testCards(extension: CopyousExtension) {
 					() => card['_code']['_highlighted'].startsWith('(javascript)'),
 					'the language of an entry without one was not detected',
 				);
-				assertEqual(entry.metadata, { language: { id: 'javascript', name: 'javascript' } }, 'Detected language');
+				assertEqual(
+					entry.metadata,
+					{ language: { id: 'javascript', name: 'javascript' } },
+					'Detected language',
+				);
 			}
 			steps.length = 0;
 
@@ -303,6 +296,7 @@ async function testCards(extension: CopyousExtension) {
 		assertEqual((many['_content'].get_first_child() as St.Label).text, '~/Documents', 'Common directory');
 		extension.clipboardDialog!.open();
 		many.warm();
+		await waitFor(() => preview['_moreFiles'].text !== '', 'the file list has no layout');
 		const shown = preview['_files'].get_children().filter((child: Clutter.Actor) => child.visible).length;
 		assertEqual(preview['_moreFiles'].text, `${5000 - shown} more files`, 'More files count');
 		extension.clipboardDialog!.close();

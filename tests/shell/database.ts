@@ -7,7 +7,7 @@ import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 import type CopyousExtension from '../../src/extension.js';
 import type { ItemType } from '../../src/lib/common/constants.js';
 import type { ClipboardEntry } from '../../src/lib/database/database.js';
-import { UUID, waitForExtensionState } from './performance.js';
+import { UUID, waitFor, waitForExtensionState } from './performance.js';
 
 export const METRICS = {};
 
@@ -21,17 +21,6 @@ const History = { Clear: 0, KeepPinnedAndTagged: 1, KeepAll: 2 } as const;
 
 function assert(condition: boolean, message: string): asserts condition {
 	if (!condition) throw new Error(message);
-}
-
-async function waitFor(condition: () => boolean, message: string) {
-	for (let i = 0; i < 100; i++) {
-		if (condition()) return;
-
-		// eslint-disable-next-line no-await-in-loop
-		await Scripting.sleep(50);
-	}
-
-	throw new Error(`Timed out: ${message}`);
 }
 
 function removeDirectory(directory: Gio.File) {

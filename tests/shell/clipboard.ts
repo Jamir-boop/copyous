@@ -13,7 +13,7 @@ import type { HLJSApi } from 'highlight.js';
 import type CopyousExtension from '../../src/extension.js';
 import type { ClipboardEntry } from '../../src/lib/database/database.js';
 import type { ClipboardItem } from '../../src/lib/ui/items/clipboardItem.js';
-import { UUID, waitForExtensionState } from './performance.js';
+import { UUID, waitFor, waitForExtensionState } from './performance.js';
 
 export const METRICS = {};
 
@@ -55,17 +55,6 @@ function longCode(name: string): string {
 
 function shortText(name: string): string {
 	return `${RUN_ID} ${name}`;
-}
-
-async function waitFor(condition: () => boolean, message: string) {
-	for (let i = 0; i < 200; i++) {
-		if (condition()) return;
-
-		// eslint-disable-next-line no-await-in-loop
-		await Scripting.sleep(50);
-	}
-
-	throw new Error(`Timed out: ${message}`);
 }
 
 async function testClipboard(extension: CopyousExtension) {

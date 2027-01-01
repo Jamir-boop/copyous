@@ -29,7 +29,10 @@ async function testLanguages(extension: CopyousExtension) {
 		// Loaded again after unlocking the screen
 		extension.disable();
 		extension.enable();
-		await waitFor(() => extension['hljsLanguages']?.has('copyous-test') ?? false, 'The language was not found again');
+		await waitFor(
+			() => extension['hljsLanguages']?.has('copyous-test') ?? false,
+			'The language was not found again',
+		);
 	} finally {
 		file.delete(null);
 	}
