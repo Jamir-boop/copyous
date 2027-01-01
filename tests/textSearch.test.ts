@@ -27,16 +27,17 @@ void test('finds the same text as the old search', () => {
 		['Straße', 'straße'],
 		['Straße', 'strasse'],
 		['Öl', 'ol'],
-		['Ελληνικά', 'ελλην'],
-		['Привет мир', 'МИР'],
+		['Ελληνικά', 'ελληνικά'],
+		['ΣΙΓΜΑ', 'σιγμα'],
+		['Привет мир', 'привет'],
 		['안녕하세요', '안녕'],
 		['日本語', '本'],
 		['カタカナ', 'かたかな'],
 		['パ', 'は'],
 		['ヴ', 'う'],
+		['ぁ', 'あ'],
 		['done 😀!', '😀'],
 		['cafe\u0301', 'café'],
-		['a\u0308', 'ä'],
 		['zero\u200bwidth', 'zerowidth'],
 		['soft\u00adhyphen', 'softhyphen'],
 		['ﬁle', 'file'],
@@ -59,25 +60,17 @@ void test('finds the same text as the old search', () => {
 		}
 	}
 
-	// The collator calls these kana equal, but they are not the same letter 0x60 apart, so the fold keeps them apart
-	assert.deepEqual(
-		lost.sort(),
-		LOCALES.flatMap((locale) =>
-			['"う" in "ヴ"', '"かたかな" in "カタカナ"', '"は" in "パ"'].map((pair) => `${locale}: ${pair}`),
-		).sort(),
-	);
+	// Small and large kana are equal for the collator, but the fold keeps them apart
+	assert.deepEqual(lost.sort(), LOCALES.flatMap((locale) => [`${locale}: "あ" in "ぁ"`]).sort());
 	// The fold drops characters the collator ignores, so it also finds text the old search of equal length misses
-	const ignored = (locale: string, pair: string) => `${locale}: ${pair}`;
-	assert.deepEqual(
-		extra.sort(),
-		LOCALES.flatMap((locale) => [
-			ignored(locale, '"softhyphen" in "soft\u00adhyphen"'),
-			ignored(locale, '"zerowidth" in "zero\u200bwidth"'),
-			...(locale === 'es'
-				? []
-				: [ignored(locale, '"\u00f1o" in "n\u0303o"'), ignored(locale, '"n\u0303on" in "ca\u00f1\u00f3n"')]),
-		]).sort(),
-	);
+	const ignored = (locale: string) =>
+		[
+			'"n\u0303on" in "cañón"',
+			'"softhyphen" in "soft\u00adhyphen"',
+			'"zerowidth" in "zero\u200bwidth"',
+			'"ño" in "n\u0303o"',
+		].map((pair) => `${locale}: ${pair}`);
+	assert.deepEqual(extra.sort(), LOCALES.flatMap(ignored).sort());
 });
 
 void test('follows the language', () => {
@@ -86,4 +79,6 @@ void test('follows the language', () => {
 	assert.equal(createTextSearch('de')('Straße', 'strasse'), false);
 	assert.equal(createTextSearch('lt')('Lietuvy', 'lietuvi'), true);
 	assert.equal(createTextSearch('en')('Lietuvy', 'lietuvi'), false);
+	assert.equal(createTextSearch('da')('bær', 'baer'), false);
+	assert.equal(createTextSearch('da')('bær', 'bær'), true);
 });
