@@ -2,15 +2,9 @@ import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 
-import { int32ParamSpec, registerClass } from '../common/gjs.js';
+import { registerClass } from '../common/gjs.js';
 
-@registerClass({
-	Properties: {
-		source: GObject.ParamSpec.object('source', null, null, GObject.ParamFlags.READWRITE, Clutter.Actor),
-		x: int32ParamSpec('x', GObject.ParamFlags.READWRITE, 0),
-		y: int32ParamSpec('y', GObject.ParamFlags.READWRITE, 0),
-	},
-})
+@registerClass()
 export class FitConstraint extends Clutter.Constraint {
 	private _source: Clutter.Actor;
 	private _x: number = 0;
@@ -31,7 +25,6 @@ export class FitConstraint extends Clutter.Constraint {
 	set source(source: Clutter.Actor) {
 		this._source = source;
 		if (this.actor) this.actor.queue_relayout();
-		this.notify('source');
 	}
 
 	get x() {
@@ -41,7 +34,6 @@ export class FitConstraint extends Clutter.Constraint {
 	set x(x: number) {
 		this._x = x;
 		if (this.actor) this.actor.queue_relayout();
-		this.notify('x');
 	}
 
 	get y() {
@@ -51,7 +43,6 @@ export class FitConstraint extends Clutter.Constraint {
 	set y(y: number) {
 		this._y = y;
 		if (this.actor) this.actor.queue_relayout();
-		this.notify('y');
 	}
 
 	override vfunc_update_allocation(_actor: Clutter.Actor, allocation: Clutter.ActorBox): void {
@@ -111,17 +102,7 @@ export class CollapsibleHeaderLayout extends Clutter.BinLayout {
 	}
 }
 
-@registerClass({
-	Properties: {
-		'center-widget': GObject.ParamSpec.object(
-			'center-widget',
-			null,
-			null,
-			GObject.ParamFlags.READWRITE,
-			Clutter.Actor,
-		),
-	},
-})
+@registerClass()
 export class CenterBox extends St.Widget {
 	private readonly _startWidget: St.BoxLayout;
 	private _centerWidget: Clutter.Actor | null = null;
@@ -144,7 +125,6 @@ export class CenterBox extends St.Widget {
 		if (this._centerWidget) this.remove_child(this._centerWidget);
 		if (centerWidget) this.insert_child_above(centerWidget, this._startWidget);
 		this._centerWidget = centerWidget;
-		this.notify('center-widget');
 		this.queue_relayout();
 	}
 

@@ -21,8 +21,6 @@ import { SearchQuery } from './searchEntry.js';
 })
 export class ClipboardScrollView extends St.ScrollView {
 	private _orientation: Clutter.Orientation = Clutter.Orientation.HORIZONTAL;
-	private _itemWidth: number = 0;
-	private _itemHeight: number = 0;
 
 	private readonly _scrollContainer: ClipboardScrollContainer;
 
@@ -53,17 +51,8 @@ export class ClipboardScrollView extends St.ScrollView {
 		this._scrollContainer.connect('notify::width', this.scrollbarWorkaround.bind(this));
 
 		// Connect properties
-		this.ext.settings.connectObject(
-			'changed::show-scrollbar',
-			this.updateScrollbar.bind(this),
-			'changed::item-width',
-			this.updateSize.bind(this),
-			'changed::item-height',
-			this.updateSize.bind(this),
-			this,
-		);
+		this.ext.settings.connectObject('changed::show-scrollbar', this.updateScrollbar.bind(this), this);
 
-		this.updateSize();
 		this.updateScrollbar();
 
 		this.bind_property('orientation', this._scrollContainer, 'orientation', GObject.BindingFlags.SYNC_CREATE);
@@ -120,11 +109,6 @@ export class ClipboardScrollView extends St.ScrollView {
 
 	public activateFirst() {
 		this._scrollContainer.activateFirst();
-	}
-
-	private updateSize() {
-		this._itemWidth = this.ext.settings.get_int('item-width');
-		this._itemHeight = this.ext.settings.get_int('item-height');
 	}
 
 	private updateScrollbar() {
@@ -203,10 +187,10 @@ export class ClipboardScrollView extends St.ScrollView {
 		let step: number;
 		if (this._orientation === Clutter.Orientation.HORIZONTAL) {
 			adjustment = this.hadjustment;
-			step = this._itemWidth + spacing;
+			step = this.ext.settings.get_int('item-width') + spacing;
 		} else {
 			adjustment = this.vadjustment;
-			step = this._itemHeight + spacing;
+			step = this.ext.settings.get_int('item-height') + spacing;
 		}
 
 		// Extend previous animation or current value

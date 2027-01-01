@@ -193,8 +193,6 @@ class ItemPopupMenu extends PopupMenu.PopupMenu<ItemPopupMenuSignals> {
 @registerClass({
 	Properties: {
 		pinned: GObject.ParamSpec.boolean('pinned', null, null, GObject.ParamFlags.READWRITE, false),
-		tag: GObject.ParamSpec.string('tag', null, null, GObject.ParamFlags.READWRITE, ''),
-		type: GObject.ParamSpec.string('type', null, null, GObject.ParamFlags.READWRITE, ''),
 	},
 	Signals: {
 		search: {
@@ -351,8 +349,6 @@ export class SearchEntry extends St.Entry {
 		this.search();
 
 		this._itemButton.style_class = 'search-entry-button item-button' + (tag ? ` ${tag}` : '');
-
-		this.notify('tag');
 	}
 
 	get type() {
@@ -363,7 +359,6 @@ export class SearchEntry extends St.Entry {
 		this._type = type;
 		this._menu.selected = type;
 		this.search();
-		this.notify('type');
 	}
 
 	get searchQuery(): SearchQuery {
