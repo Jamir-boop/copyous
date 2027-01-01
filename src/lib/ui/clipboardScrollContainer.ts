@@ -243,13 +243,12 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 		if (this.orientation === Clutter.Orientation.HORIZONTAL) {
 			adjustment = this.hadjustment;
 			value = box.x1 + box.get_width() * 0.5 - adjustment.page_size * 0.5;
+			if (this.text_direction === Clutter.TextDirection.RTL) {
+				value = adjustment.get_upper() - adjustment.page_size - value;
+			}
 		} else {
 			adjustment = this.vadjustment;
 			value = box.y1 + box.get_height() * 0.5 - adjustment.page_size * 0.5;
-		}
-
-		if (this.text_direction === Clutter.TextDirection.RTL) {
-			value = adjustment.get_upper() - adjustment.page_size - value;
 		}
 
 		if (animate) {

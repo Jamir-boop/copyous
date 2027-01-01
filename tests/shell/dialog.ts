@@ -165,6 +165,16 @@ async function testDialog(extension: CopyousExtension) {
 		await settle(`${layout}, open`);
 		assert(cards()[0]!.has_key_focus(), `${layout}: the first card is not focused`);
 
+		// Down from the search entry must not hide the header when auto-hide is off
+		searchEntry.grab_key_focus();
+		const keyboard = Clutter.get_default_backend()
+			.get_default_seat()
+			.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+		keyboard.notify_keyval(GLib.get_monotonic_time(), Clutter.KEY_Down, Clutter.KeyState.PRESSED);
+		keyboard.notify_keyval(GLib.get_monotonic_time(), Clutter.KEY_Down, Clutter.KeyState.RELEASED);
+		await settle(`${layout}, down from search`);
+		expectHeader();
+
 		if (scrollView.orientation === Clutter.Orientation.VERTICAL) {
 			for (const card of cards().filter((c) => getDistance(c) === 0)) {
 				const border =
@@ -427,15 +437,18 @@ async function testDialog(extension: CopyousExtension) {
 		await testLayout('Horizontal');
 
 		settings.set_boolean('auto-hide-search', false);
-		await testLayout('Horizontal without auto-hide');
+		await testLayout('Horizontal with header');
 
 		settings.set_enum('clipboard-orientation', Clutter.Orientation.VERTICAL);
-		await testLayout('Vertical without auto-hide');
+		await testLayout('Vertical with header');
 
 		settings.set_boolean('auto-hide-search', true);
 
 		dialog.set_text_direction(Clutter.TextDirection.RTL);
-		await testLayout('Right-to-left');
+		await testLayout('Horizontal right-to-left');
+
+		settings.set_enum('clipboard-orientation', Clutter.Orientation.VERTICAL);
+		await testLayout('Vertical right-to-left');
 		dialog.set_text_direction(Clutter.TextDirection.LTR);
 
 		// Change the layout while the dialog is open
