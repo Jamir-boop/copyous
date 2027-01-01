@@ -79,6 +79,7 @@ async function testDialog(extension: CopyousExtension) {
 		container.get_children().filter((child: Clutter.Actor) => 'entry' in child) as ClipboardItem[];
 	const cards = () => allCards().filter((card) => card.visible);
 	const name = (card: ClipboardItem) => `card ${card.entry.id}`;
+	const coldCount = () => allCards().filter((card) => card.cold).length;
 	const isShown = (card: ClipboardItem) => !card.cold && card.opacity === 255;
 
 	/** The distance in pages between a card and the viewport, based on where they are on the stage */
@@ -175,7 +176,7 @@ async function testDialog(extension: CopyousExtension) {
 		await settle(`${layout}, down from search`);
 		expectHeader();
 
-		if (scrollView.orientation === Clutter.Orientation.VERTICAL) {
+		if (!cards()[0]!.natural_height_set) {
 			for (const card of cards().filter((c) => getDistance(c) === 0)) {
 				const border =
 					card.get_theme_node().get_vertical_padding() +
@@ -228,7 +229,12 @@ async function testDialog(extension: CopyousExtension) {
 		await open();
 		const last = cards().at(-1)!;
 		assert(last.cold, `${layout}: the last card is warm immediately after opening`);
+		const beforeJump = coldCount();
 		scrollView.selectItem(ENTRY_COUNT - 1);
+		assert(
+			!last.natural_height_set || coldCount() === beforeJump,
+			`${layout}: jumping to the last card warmed ${beforeJump - coldCount()} cards at once`,
+		);
 		await settle(`${layout}, last card`);
 		assert(isShown(last), `${layout}: the last card is blank`);
 		assert(last.has_key_focus(), `${layout}: the last card is not focused`);
@@ -262,11 +268,10 @@ async function testDialog(extension: CopyousExtension) {
 		searchEntry.text = NEEDLE;
 		scrollView.selectItem(0);
 		await settle(`${layout}, focus search result`);
-		const coldCount = allCards().filter((card) => card.cold).length;
-		assert(coldCount > ENTRY_COUNT / 2, `${layout}: only ${coldCount} cards are cold while searching`);
+		const searchColdCount = coldCount();
+		assert(searchColdCount > ENTRY_COUNT / 2, `${layout}: only ${searchColdCount} cards are cold while searching`);
 		await close();
-		const closedColdCount = allCards().filter((card) => card.cold).length;
-		assert(closedColdCount === coldCount, `${layout}: closing warmed ${coldCount - closedColdCount} cards`);
+		assert(coldCount() === searchColdCount, `${layout}: closing warmed ${searchColdCount - coldCount()} cards`);
 		assert(cards().length === ENTRY_COUNT, `${layout}: closing did not reset the search`);
 		await open();
 
@@ -545,6 +550,10 @@ async function testDialog(extension: CopyousExtension) {
 
 		settings.set_enum('clipboard-orientation', Clutter.Orientation.VERTICAL);
 		await testLayout('Vertical with header');
+
+		settings.set_boolean('dynamic-item-height', false);
+		await testLayout('Vertical with fixed heights');
+		settings.set_boolean('dynamic-item-height', true);
 
 		settings.set_boolean('auto-hide-search', true);
 

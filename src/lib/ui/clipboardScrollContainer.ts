@@ -24,6 +24,14 @@ const WARM_SLICE = 4000;
 /** Maximum number of cards in a slice, which limits the layout and paint work of the next frame */
 const WARM_SLICE_CARDS = 4;
 
+/** The position of a card in the last allocation, relative to the start of the scroll direction */
+interface CardExtent {
+	readonly card: ClipboardItem;
+	readonly start: number;
+	readonly end: number;
+	painted: boolean | null;
+}
+
 /**
  * Cards start cold, i.e. without their content. Cards are warmed before they enter the viewport, all other cards are
  * warmed in slices.
@@ -34,6 +42,8 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 	private _lastFocus: Clutter.Actor | null = null;
 	private _lastQuery: SearchQuery | null = null;
 
+	// Reading the allocations of all cards in every frame of a scroll animation is slow
+	private _extents: CardExtent[] = [];
 	private _viewportChanged: boolean = false;
 	private _warmSourceId: number = 0;
 	private _onWarm: (() => void) | null = null;
@@ -81,29 +91,36 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 		return this.orientation === Clutter.Orientation.HORIZONTAL ? this.hadjustment : this.vadjustment;
 	}
 
-	/** The start and end of the last allocation of a child, relative to the start of the scroll direction */
-	private getExtents(child: Clutter.Actor): [number, number] {
-		const { x1, y1, x2, y2 } = child.allocation;
-		if (this.orientation === Clutter.Orientation.VERTICAL) return [y1, y2];
-		if (this.text_direction !== Clutter.TextDirection.RTL) return [x1, x2];
-
+	private updateExtents(): void {
+		const vertical = this.orientation === Clutter.Orientation.VERTICAL;
+		const rtl = this.text_direction === Clutter.TextDirection.RTL;
 		const upper = this.adjustment.upper;
-		return [upper - x2, upper - x1];
+		this._extents = this.cards.map((card) => {
+			const { x1, y1, x2, y2 } = card.allocation;
+			const [start, end] = vertical ? [y1, y2] : rtl ? [upper - x2, upper - x1] : [x1, x2];
+			return { card, start, end, painted: null };
+		});
+	}
+
+	/** Whether cards keep their height when they become warm */
+	private get hasFixedHeights(): boolean {
+		return this._extents[0]?.card.natural_height_set ?? true;
 	}
 
 	/**
-	 * Warms the cards from the first one to the end of the viewport. This includes the cards before the viewport, since
-	 * a card that changes its height would move the cards in the viewport.
+	 * Warms the cards in the viewport. If cards can change their height, then this includes the cards before the viewport,
+	 * since they would move the cards in the viewport.
 	 * @param target If set, also warm the cards of the viewport centered on this card
 	 */
 	private warmCards(target: Clutter.Actor | null = null): void {
 		if (!this.mapped) return;
 
 		const { value, page_size: pageSize } = this.adjustment;
+		const fixedHeights = this.hasFixedHeights;
 		let end = value + pageSize;
 		let shrunk = 0;
-		for (const card of this.cards) {
-			const [cardStart, cardEnd] = this.getExtents(card);
+		for (const { card, start: cardStart, end: cardEnd } of this._extents) {
+			if (fixedHeights && cardEnd <= value) continue;
 			if (!target && cardStart - shrunk >= end) break;
 
 			if (card.cold) {
@@ -135,10 +152,13 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 		this._viewportChanged = true;
 
 		const { value, page_size: pageSize } = this.adjustment;
-		for (const card of this.cards) {
-			const [start, end] = this.getExtents(card);
-			const near = end >= value - pageSize && start <= value + 2 * pageSize;
-			card.opacity = near && !card.cold ? 255 : 0;
+		for (const extent of this._extents) {
+			const near = extent.end >= value - pageSize && extent.start <= value + 2 * pageSize;
+			const painted = near && !extent.card.cold;
+			if (extent.painted === painted) continue;
+
+			extent.painted = painted;
+			extent.card.opacity = painted ? 255 : 0;
 		}
 	}
 
@@ -229,10 +249,12 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 	public scrollToChild(child: Clutter.Actor, animate: boolean = true): void {
 		if (child.get_parent() !== this) return;
 
-		// Update the layout before and after warming the cards
+		// Update the layout before and after warming the cards, which is not needed if it does not move the child
 		this.get_allocation_box();
-		this.warmCards(child);
-		this.get_allocation_box();
+		if (!this.hasFixedHeights) {
+			this.warmCards(child);
+			this.get_allocation_box();
+		}
 
 		const box = child.get_allocation_box();
 		let adjustment: St.Adjustment;
@@ -318,6 +340,7 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 	// Settings and other long-living objects have handlers for the item, so it is only freed when it is destroyed
 	private destroyItem(item: ClipboardItem): void {
 		if (this._lastFocus === item) this._lastFocus = null;
+		this._extents = [];
 		this.remove_child(item);
 		item.destroy();
 	}
@@ -521,6 +544,7 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 		// The scroll offset depends on the total size in right-to-left text direction, but St only updates it on scrolling
 		if (this.text_direction === Clutter.TextDirection.RTL) this.invalidate_transform();
 
+		this.updateExtents();
 		this.updateViewport();
 	}
 
