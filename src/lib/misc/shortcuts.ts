@@ -1,5 +1,4 @@
 import Clutter from 'gi://Clutter';
-import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
@@ -27,29 +26,15 @@ export const Shortcut = {
 
 export type Shortcut = (typeof Shortcut)[keyof typeof Shortcut];
 
-@registerClass({
-	Properties: {
-		shortcuts: GObject.ParamSpec.boxed('shortcuts', null, null, GObject.ParamFlags.READWRITE, GLib.strv_get_type()),
-	},
-})
-class ShortcutBinding extends GObject.Object {
-	private _shortcuts: string[] = [];
-
-	constructor(settings: Gio.Settings, key: Shortcut) {
-		super();
-
-		settings.bind(key, this, 'shortcuts', Gio.SettingsBindFlags.DEFAULT);
-	}
-
-	public get shortcuts(): string[] {
-		return this._shortcuts;
-	}
-
-	public set shortcuts(value: string[]) {
-		this._shortcuts = value;
-		this.notify('shortcuts');
-	}
-}
+/** The shortcuts that the dialog and its items look up, in this order */
+const DIALOG_SHORTCUTS = [
+	Shortcut.Pin,
+	Shortcut.Delete,
+	Shortcut.Edit,
+	Shortcut.EditTitle,
+	Shortcut.Menu,
+	Shortcut.TogglePinnedSearch,
+] as const;
 
 const ShortcutManagerSignals = {
 	'open-clipboard-dialog': {},
@@ -67,7 +52,6 @@ export class ShortcutManager extends GObject.Object {
 
 	private _actor: Clutter.Actor | null;
 
-	private _shortcuts: { [shortcut in Shortcut]?: ShortcutBinding } = {};
 	private _actions: { [shortcut in string]: string } = {};
 	private _shiftL: boolean = false;
 	private _shiftR: boolean = false;
@@ -82,13 +66,6 @@ export class ShortcutManager extends GObject.Object {
 
 		this.registerGlobalShortcut(Shortcut.Open, 'open-clipboard-dialog');
 		this.registerGlobalShortcut(Shortcut.Incognito, 'toggle-incognito-mode');
-
-		this.registerShortcut(Shortcut.Pin);
-		this.registerShortcut(Shortcut.Delete);
-		this.registerShortcut(Shortcut.Edit);
-		this.registerShortcut(Shortcut.EditTitle);
-		this.registerShortcut(Shortcut.Menu);
-		this.registerShortcut(Shortcut.TogglePinnedSearch);
 
 		this._actor = actor;
 		actor.connectObject(
@@ -128,10 +105,6 @@ export class ShortcutManager extends GObject.Object {
 
 	private unregisterGlobalShortcut(key: Shortcut) {
 		Main.wm.removeKeybinding(key);
-	}
-
-	private registerShortcut(key: Shortcut) {
-		this._shortcuts[key] = new ShortcutBinding(this.ext.settings as Gio.Settings, key);
 	}
 
 	private keyPressEvent(_actor: Clutter.Actor, event: Clutter.Event) {
@@ -187,10 +160,7 @@ export class ShortcutManager extends GObject.Object {
 
 	public getShortcutForKeyBinding(keyval: number, mask: Clutter.ModifierType): Shortcut | null {
 		const accelerator = ShortcutManager.acceleratorName(mask, keyval);
-		for (const [key, binding] of Object.entries(this._shortcuts)) {
-			if (binding.shortcuts.includes(accelerator)) return key as Shortcut;
-		}
-		return null;
+		return DIALOG_SHORTCUTS.find((key) => this.ext.settings.get_strv(key).includes(accelerator)) ?? null;
 	}
 
 	public getActionForKeyBinding(keyval: number, mask: Clutter.ModifierType): string | null {
@@ -202,7 +172,6 @@ export class ShortcutManager extends GObject.Object {
 		this.unregisterGlobalShortcut(Shortcut.Open);
 		this.unregisterGlobalShortcut(Shortcut.Incognito);
 
-		this._shortcuts = {};
 		this._actor?.disconnectObject(this);
 		this._monitor?.disconnectObject(this);
 		this._monitor.cancel();
