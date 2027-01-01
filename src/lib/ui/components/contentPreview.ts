@@ -104,7 +104,8 @@ function getImageSize(image: Gio.File): [number, number] {
 }
 
 /**
- * Gets the file to use as a preview background-image
+ * Gets the file to use as a preview background-image. St reads it on the main loop, so a file on a network location is
+ * always copied first.
  * @param ext The extension
  * @param image The original image
  * @param width The width of the original image
@@ -112,7 +113,7 @@ function getImageSize(image: Gio.File): [number, number] {
  * @returns The original image if it is small enough, otherwise the cached downscaled copy, and whether it exists
  */
 function getPreviewFile(ext: Extension, image: Gio.File, width: number, height: number): [Gio.File, boolean] {
-	if (width <= PREVIEW_MAX_WIDTH && height <= PREVIEW_MAX_HEIGHT) return [image, true];
+	if (image.is_native() && width <= PREVIEW_MAX_WIDTH && height <= PREVIEW_MAX_HEIGHT) return [image, true];
 
 	const preview = getImagePreviewPath(ext, image);
 	return [preview, preview.query_exists(null)];
@@ -208,13 +209,14 @@ export class ImagePreview extends ContentPreview {
 			this.showMissing(ext);
 		};
 
-		if (!image.query_exists(null)) {
+		const isNative = image.is_native();
+		if (isNative && !image.query_exists(null)) {
 			show(null);
 			return;
 		}
 
-		const size = getImageSize(image);
-		if (size[0] > 0) show(size);
+		const size = isNative ? getImageSize(image) : null;
+		if (size && size[0] > 0) show(size);
 		else readImageSize(image, this._cancellable, show);
 	}
 
@@ -411,6 +413,7 @@ export async function queryFileDetails(file: Gio.File, cancellable: Gio.Cancella
 			try {
 				const stream = await file.read_async(GLib.PRIORITY_DEFAULT, cancellable);
 				const data = await stream.read_bytes_async(64, GLib.PRIORITY_DEFAULT, cancellable);
+				stream.close(null);
 				contentType = Gio.content_type_guess(file.get_path(), data.toArray())[0];
 			} catch {
 				contentType = null;
@@ -462,7 +465,7 @@ export async function tryCreateFilePreview(
 	const allowedTypes = ext.settings.get_child('file-item').get_flags('file-preview-types');
 
 	try {
-		if (!file.query_exists(null)) return null;
+		if (file.is_native() && !file.query_exists(null)) return null;
 
 		switch (fileType) {
 			case FileType.Text:
