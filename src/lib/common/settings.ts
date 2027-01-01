@@ -1,257 +1,127 @@
 import GObject from 'gi://GObject';
 import Gio from 'gi://Gio';
 
-export const Settings = {
-	Incognito: 'incognito',
-	DisableGdaWarning: 'disable-gda-warning',
-	DisableHljsDialog: 'disable-hljs-dialog',
-
-	InMemoryDatabase: 'in-memory-database',
-	DatabaseBackend: 'database-backend',
-	DatabaseLocation: 'database-location',
-	ClipboardHistory: 'clipboard-history',
-	HistoryLength: 'history-length',
-	HistoryTime: 'history-time',
-
-	RememberSearch: 'remember-search',
-	ExcludePinned: 'exclude-pinned',
-	ExcludeTagged: 'exclude-tagged',
-	ProtectPinned: 'protect-pinned',
-	ProtectTagged: 'protect-tagged',
-	PasteOnCopy: 'paste-on-copy',
-	SyncPrimary: 'sync-primary',
-	UpdateDateOnCopy: 'update-date-on-copy',
-
-	IndicatorDisplay: 'indicator-display',
-	ShowIndicator: 'show-indicator',
-	ShowContentIndicator: 'show-content-indicator',
-	WiggleIndicator: 'wiggle-indicator',
-	SendNotification: 'send-notification',
-	Sound: 'sound',
-	Volume: 'volume',
-
-	WmclassExclusions: 'wmclass-exclusions',
-
-	ShowAtPointer: 'show-at-pointer',
-	ShowAtCursor: 'show-at-cursor',
-	ClipboardOrientation: 'clipboard-orientation',
-	ClipboardPositionVertical: 'clipboard-position-vertical',
-	ClipboardPositionHorizontal: 'clipboard-position-horizontal',
-	ClipboardSize: 'clipboard-size',
-
-	ClipboardMarginTop: 'clipboard-margin-top',
-	ClipboardMarginRight: 'clipboard-margin-right',
-	ClipboardMarginBottom: 'clipboard-margin-bottom',
-	ClipboardMarginLeft: 'clipboard-margin-left',
-
-	AutoHideSearch: 'auto-hide-search',
-	ShowScrollbar: 'show-scrollbar',
-
-	ItemWidth: 'item-width',
-	ItemHeight: 'item-height',
-	DynamicItemHeight: 'dynamic-item-height',
-	TabWidth: 'tab-width',
-
-	ShowHeader: 'show-header',
-	HeaderControlsVisibility: 'header-controls-visibility',
-	ShowItemTitle: 'show-item-title',
-
-	TextItem: {
-		ShowTextInfo: 'show-text-info',
-		TextCountMode: 'text-count-mode',
-	},
-
-	CodeItem: {
-		SyntaxHighlighting: 'syntax-highlighting',
-		ShowLineNumbers: 'show-line-numbers',
-		ShowCodeInfo: 'show-code-info',
-		TextCountMode: 'text-count-mode',
-	},
-
-	ImageItem: {
-		ShowImageInfo: 'show-image-info',
-		BackgroundSize: 'background-size',
-	},
-
-	FileItem: {
-		FilePreviewVisibility: 'file-preview-visibility',
-		FilePreviewTypes: 'file-preview-types',
-		FilePreviewExclusionPatterns: 'file-preview-exclusion-patterns',
-		BackgroundSize: 'background-size',
-		SyntaxHighlighting: 'syntax-highlighting',
-		ShowLineNumbers: 'show-line-numbers',
-	},
-
-	LinkItem: {
-		ShowLinkPreview: 'show-link-preview',
-		ShowLinkPreviewImage: 'show-link-preview-image',
-		LinkPreviewImageBackgroundSize: 'link-preview-image-background-size',
-		LinkPreviewOrientation: 'link-preview-orientation',
-		LinkPreviewExclusionPatterns: 'link-preview-exclusion-patterns',
-	},
-
-	CharacterItem: {
-		MaxCharacters: 'max-characters',
-		ShowUnicode: 'show-unicode',
-	},
-
-	Theme: {
-		Theme: 'theme',
-		ColorScheme: 'color-scheme',
-		CustomColorScheme: 'custom-color-scheme',
-		CustomBgColor: 'custom-bg-color',
-		CustomFgColor: 'custom-fg-color',
-		CustomCardBgColor: 'custom-card-bg-color',
-		CustomSearchBgColor: 'custom-search-bg-color',
-	},
-
-	OpenClipboardDialogShortcut: 'open-clipboard-dialog-shortcut',
-	ToggleIncognitoModeShortcut: 'toggle-incognito-mode-shortcut',
-	OpenClipboardDialogBehavior: 'open-clipboard-dialog-behavior',
-
-	PinItemShortcut: 'pin-item-shortcut',
-	DeleteItemShortcut: 'delete-item-shortcut',
-	EditItemShortcut: 'edit-item-shortcut',
-	EditTitleShortcut: 'edit-title-shortcut',
-	OpenMenuShortcut: 'open-menu-shortcut',
-	TogglePinnedSearchShortcut: 'toggle-pinned-search-shortcut',
-
-	MiddleClickAction: 'middle-click-action',
-	SwapCopyShortcut: 'swap-copy-shortcut',
-	SwapScrollShortcut: 'swap-scroll-shortcut',
-} as const;
-
-export const ChildKeys = {
-	TextItem: 'text-item',
-	CodeItem: 'code-item',
-	ImageItem: 'image-item',
-	FileItem: 'file-item',
-	LinkItem: 'link-item',
-	CharacterItem: 'character-item',
-	Theme: 'theme',
-} as const;
-
 export type ValueTypes = 'boolean' | 'double' | 'enum' | 'flags' | 'int' | 'string' | 'strv';
 
-export const SettingsTypes = {
-	[Settings.Incognito]: 'boolean',
-	[Settings.DisableGdaWarning]: 'boolean',
-	[Settings.DisableHljsDialog]: 'boolean',
+interface SettingsTypes {
+	'incognito': 'boolean';
+	'disable-gda-warning': 'boolean';
+	'disable-hljs-dialog': 'boolean';
 
-	[Settings.InMemoryDatabase]: 'boolean', // deprecated
-	[Settings.DatabaseBackend]: 'enum',
-	[Settings.DatabaseLocation]: 'string',
-	[Settings.ClipboardHistory]: 'enum',
-	[Settings.HistoryLength]: 'int',
-	[Settings.HistoryTime]: 'int',
+	'in-memory-database': 'boolean'; // deprecated
+	'database-backend': 'enum';
+	'database-location': 'string';
+	'clipboard-history': 'enum';
+	'history-length': 'int';
+	'history-time': 'int';
 
-	[Settings.RememberSearch]: 'boolean',
-	[Settings.ExcludePinned]: 'boolean',
-	[Settings.ExcludeTagged]: 'boolean',
-	[Settings.ProtectPinned]: 'boolean',
-	[Settings.ProtectTagged]: 'boolean',
-	[Settings.PasteOnCopy]: 'boolean',
-	[Settings.SyncPrimary]: 'boolean',
-	[Settings.UpdateDateOnCopy]: 'boolean',
+	'remember-search': 'boolean';
+	'exclude-pinned': 'boolean';
+	'exclude-tagged': 'boolean';
+	'protect-pinned': 'boolean';
+	'protect-tagged': 'boolean';
+	'paste-on-copy': 'boolean';
+	'sync-primary': 'boolean';
+	'update-date-on-copy': 'boolean';
 
-	[Settings.IndicatorDisplay]: 'enum',
-	[Settings.ShowIndicator]: 'boolean', // deprecated
-	[Settings.ShowContentIndicator]: 'boolean', // deprecated
-	[Settings.WiggleIndicator]: 'boolean',
-	[Settings.SendNotification]: 'boolean',
-	[Settings.Sound]: 'string',
-	[Settings.Volume]: 'double',
+	'indicator-display': 'enum';
+	'show-indicator': 'boolean'; // deprecated
+	'show-content-indicator': 'boolean'; // deprecated
+	'wiggle-indicator': 'boolean';
+	'send-notification': 'boolean';
+	'sound': 'string';
+	'volume': 'double';
 
-	[Settings.WmclassExclusions]: 'strv',
+	'wmclass-exclusions': 'strv';
 
-	[Settings.ShowAtPointer]: 'boolean',
-	[Settings.ShowAtCursor]: 'boolean',
-	[Settings.ClipboardOrientation]: 'enum',
-	[Settings.ClipboardPositionVertical]: 'enum',
-	[Settings.ClipboardPositionHorizontal]: 'enum',
-	[Settings.ClipboardSize]: 'int',
+	'show-at-pointer': 'boolean';
+	'show-at-cursor': 'boolean';
+	'clipboard-orientation': 'enum';
+	'clipboard-position-vertical': 'enum';
+	'clipboard-position-horizontal': 'enum';
+	'clipboard-size': 'int';
 
-	[Settings.ClipboardMarginTop]: 'int',
-	[Settings.ClipboardMarginRight]: 'int',
-	[Settings.ClipboardMarginBottom]: 'int',
-	[Settings.ClipboardMarginLeft]: 'int',
+	'clipboard-margin-top': 'int';
+	'clipboard-margin-right': 'int';
+	'clipboard-margin-bottom': 'int';
+	'clipboard-margin-left': 'int';
 
-	[Settings.AutoHideSearch]: 'boolean',
-	[Settings.ShowScrollbar]: 'boolean',
+	'auto-hide-search': 'boolean';
+	'show-scrollbar': 'boolean';
 
-	[Settings.ItemWidth]: 'int',
-	[Settings.ItemHeight]: 'int',
-	[Settings.DynamicItemHeight]: 'boolean',
-	[Settings.TabWidth]: 'int',
+	'item-width': 'int';
+	'item-height': 'int';
+	'dynamic-item-height': 'boolean';
+	'tab-width': 'int';
 
-	[Settings.ShowHeader]: 'boolean',
-	[Settings.HeaderControlsVisibility]: 'enum',
-	[Settings.ShowItemTitle]: 'boolean',
+	'show-header': 'boolean';
+	'header-controls-visibility': 'enum';
+	'show-item-title': 'boolean';
 
-	[Settings.OpenClipboardDialogShortcut]: 'strv',
-	[Settings.ToggleIncognitoModeShortcut]: 'strv',
-	[Settings.OpenClipboardDialogBehavior]: 'enum',
+	'open-clipboard-dialog-shortcut': 'strv';
+	'toggle-incognito-mode-shortcut': 'strv';
+	'open-clipboard-dialog-behavior': 'enum';
 
-	[Settings.PinItemShortcut]: 'strv',
-	[Settings.DeleteItemShortcut]: 'strv',
-	[Settings.EditItemShortcut]: 'strv',
-	[Settings.EditTitleShortcut]: 'strv',
-	[Settings.OpenMenuShortcut]: 'strv',
-	[Settings.TogglePinnedSearchShortcut]: 'strv',
+	'pin-item-shortcut': 'strv';
+	'delete-item-shortcut': 'strv';
+	'edit-item-shortcut': 'strv';
+	'edit-title-shortcut': 'strv';
+	'open-menu-shortcut': 'strv';
+	'toggle-pinned-search-shortcut': 'strv';
 
-	[Settings.MiddleClickAction]: 'enum',
-	[Settings.SwapCopyShortcut]: 'boolean',
-	[Settings.SwapScrollShortcut]: 'boolean',
+	'middle-click-action': 'enum';
+	'swap-copy-shortcut': 'boolean';
+	'swap-scroll-shortcut': 'boolean';
 
-	[ChildKeys.TextItem]: {
-		[Settings.TextItem.ShowTextInfo]: 'boolean',
-		[Settings.TextItem.TextCountMode]: 'enum',
-	},
+	'text-item': {
+		'show-text-info': 'boolean';
+		'text-count-mode': 'enum';
+	};
 
-	[ChildKeys.CodeItem]: {
-		[Settings.CodeItem.SyntaxHighlighting]: 'boolean',
-		[Settings.CodeItem.ShowLineNumbers]: 'boolean',
-		[Settings.CodeItem.ShowCodeInfo]: 'boolean',
-		[Settings.CodeItem.TextCountMode]: 'enum',
-	},
+	'code-item': {
+		'syntax-highlighting': 'boolean';
+		'show-line-numbers': 'boolean';
+		'show-code-info': 'boolean';
+		'text-count-mode': 'enum';
+	};
 
-	[ChildKeys.ImageItem]: {
-		[Settings.ImageItem.ShowImageInfo]: 'boolean',
-		[Settings.ImageItem.BackgroundSize]: 'enum',
-	},
+	'image-item': {
+		'show-image-info': 'boolean';
+		'background-size': 'enum';
+	};
 
-	[ChildKeys.FileItem]: {
-		[Settings.FileItem.FilePreviewVisibility]: 'enum',
-		[Settings.FileItem.FilePreviewTypes]: 'flags',
-		[Settings.FileItem.FilePreviewExclusionPatterns]: 'strv',
-		[Settings.FileItem.BackgroundSize]: 'enum',
-		[Settings.FileItem.SyntaxHighlighting]: 'boolean',
-		[Settings.FileItem.ShowLineNumbers]: 'boolean',
-	},
+	'file-item': {
+		'file-preview-visibility': 'enum';
+		'file-preview-types': 'flags';
+		'file-preview-exclusion-patterns': 'strv';
+		'background-size': 'enum';
+		'syntax-highlighting': 'boolean';
+		'show-line-numbers': 'boolean';
+	};
 
-	[ChildKeys.LinkItem]: {
-		[Settings.LinkItem.ShowLinkPreview]: 'boolean',
-		[Settings.LinkItem.ShowLinkPreviewImage]: 'boolean',
-		[Settings.LinkItem.LinkPreviewImageBackgroundSize]: 'enum',
-		[Settings.LinkItem.LinkPreviewOrientation]: 'enum',
-		[Settings.LinkItem.LinkPreviewExclusionPatterns]: 'strv',
-	},
+	'link-item': {
+		'show-link-preview': 'boolean';
+		'show-link-preview-image': 'boolean';
+		'link-preview-image-background-size': 'enum';
+		'link-preview-orientation': 'enum';
+		'link-preview-exclusion-patterns': 'strv';
+	};
 
-	[ChildKeys.CharacterItem]: {
-		[Settings.CharacterItem.MaxCharacters]: 'int',
-		[Settings.CharacterItem.ShowUnicode]: 'boolean',
-	},
+	'character-item': {
+		'max-characters': 'int';
+		'show-unicode': 'boolean';
+	};
 
-	[ChildKeys.Theme]: {
-		[Settings.Theme.Theme]: 'enum',
-		[Settings.Theme.ColorScheme]: 'enum',
-		[Settings.Theme.CustomColorScheme]: 'enum',
-		[Settings.Theme.CustomBgColor]: 'string',
-		[Settings.Theme.CustomFgColor]: 'string',
-		[Settings.Theme.CustomCardBgColor]: 'string',
-		[Settings.Theme.CustomSearchBgColor]: 'string',
-	},
-} as const;
+	'theme': {
+		'theme': 'enum';
+		'color-scheme': 'enum';
+		'custom-color-scheme': 'enum';
+		'custom-bg-color': 'string';
+		'custom-fg-color': 'string';
+		'custom-card-bg-color': 'string';
+		'custom-search-bg-color': 'string';
+	};
+}
 
 export const DatabaseBackend = {
 	Default: 0,
@@ -383,45 +253,45 @@ export const IndicatorDisplay = {
 export type IndicatorDisplay = (typeof IndicatorDisplay)[keyof typeof IndicatorDisplay];
 
 type SettingsEnumTypes = {
-	[Settings.DatabaseBackend]: DatabaseBackend;
-	[Settings.ClipboardHistory]: ClipboardHistory;
-	[Settings.IndicatorDisplay]: IndicatorDisplay;
-	[Settings.ClipboardOrientation]: Orientation;
-	[Settings.ClipboardPositionVertical]: Position;
-	[Settings.ClipboardPositionHorizontal]: Position;
-	[Settings.HeaderControlsVisibility]: HeaderControlsVisibility;
-	[Settings.MiddleClickAction]: MiddleClickAction;
-	[Settings.OpenClipboardDialogBehavior]: OpenClipboardDialogBehavior;
+	'database-backend': DatabaseBackend;
+	'clipboard-history': ClipboardHistory;
+	'indicator-display': IndicatorDisplay;
+	'clipboard-orientation': Orientation;
+	'clipboard-position-vertical': Position;
+	'clipboard-position-horizontal': Position;
+	'header-controls-visibility': HeaderControlsVisibility;
+	'middle-click-action': MiddleClickAction;
+	'open-clipboard-dialog-behavior': OpenClipboardDialogBehavior;
 
-	[ChildKeys.TextItem]: {
-		[Settings.TextItem.TextCountMode]: TextCountMode;
+	'text-item': {
+		'text-count-mode': TextCountMode;
 	};
 
-	[ChildKeys.CodeItem]: {
-		[Settings.CodeItem.TextCountMode]: TextCountMode;
+	'code-item': {
+		'text-count-mode': TextCountMode;
 	};
 
-	[ChildKeys.ImageItem]: {
-		[Settings.ImageItem.BackgroundSize]: BackgroundSize;
+	'image-item': {
+		'background-size': BackgroundSize;
 	};
 
-	[ChildKeys.FileItem]: {
-		[Settings.FileItem.FilePreviewVisibility]: FilePreviewVisibility;
-		[Settings.FileItem.FilePreviewTypes]: FilePreviewType;
-		[Settings.FileItem.BackgroundSize]: BackgroundSize;
+	'file-item': {
+		'file-preview-visibility': FilePreviewVisibility;
+		'file-preview-types': FilePreviewType;
+		'background-size': BackgroundSize;
 	};
 
-	[ChildKeys.LinkItem]: {
-		[Settings.LinkItem.LinkPreviewImageBackgroundSize]: BackgroundSize;
-		[Settings.LinkItem.LinkPreviewOrientation]: Orientation;
+	'link-item': {
+		'link-preview-image-background-size': BackgroundSize;
+		'link-preview-orientation': Orientation;
 	};
 
-	[ChildKeys.CharacterItem]: object;
+	'character-item': object;
 
-	[ChildKeys.Theme]: {
-		[Settings.Theme.Theme]: Theme;
-		[Settings.Theme.ColorScheme]: ColorScheme;
-		[Settings.Theme.CustomColorScheme]: CustomColorScheme;
+	'theme': {
+		'theme': Theme;
+		'color-scheme': ColorScheme;
+		'custom-color-scheme': CustomColorScheme;
 	};
 };
 
@@ -479,31 +349,28 @@ export interface TypedSettings<
 	connectObject<const TArgs extends (ChangedKeys<T> | (() => void))[]>(...args: [...TArgs, unknown]): void;
 }
 
-export type TextItemSettings = TypedSettings<(typeof SettingsTypes)['text-item'], SettingsEnumTypes['text-item']>;
+export type TextItemSettings = TypedSettings<SettingsTypes['text-item'], SettingsEnumTypes['text-item']>;
 
-export type CodeItemSettings = TypedSettings<(typeof SettingsTypes)['code-item'], SettingsEnumTypes['code-item']>;
+export type CodeItemSettings = TypedSettings<SettingsTypes['code-item'], SettingsEnumTypes['code-item']>;
 
-export type ImageItemSettings = TypedSettings<(typeof SettingsTypes)['image-item'], SettingsEnumTypes['image-item']>;
+export type ImageItemSettings = TypedSettings<SettingsTypes['image-item'], SettingsEnumTypes['image-item']>;
 
-export type FileItemSettings = TypedSettings<(typeof SettingsTypes)['file-item'], SettingsEnumTypes['file-item']>;
+export type FileItemSettings = TypedSettings<SettingsTypes['file-item'], SettingsEnumTypes['file-item']>;
 
-export type LinkItemSettings = TypedSettings<(typeof SettingsTypes)['link-item'], SettingsEnumTypes['link-item']>;
+export type LinkItemSettings = TypedSettings<SettingsTypes['link-item'], SettingsEnumTypes['link-item']>;
 
-export type CharacterItemSettings = TypedSettings<
-	(typeof SettingsTypes)['character-item'],
-	SettingsEnumTypes['character-item']
->;
+export type CharacterItemSettings = TypedSettings<SettingsTypes['character-item'], SettingsEnumTypes['character-item']>;
 
-export type ThemeSettings = TypedSettings<(typeof SettingsTypes)['theme'], SettingsEnumTypes['theme']>;
+export type ThemeSettings = TypedSettings<SettingsTypes['theme'], SettingsEnumTypes['theme']>;
 
-export interface CopyousSettings extends TypedSettings<typeof SettingsTypes, SettingsEnumTypes> {
-	get_child(name: typeof ChildKeys.TextItem): TextItemSettings;
-	get_child(name: typeof ChildKeys.CodeItem): CodeItemSettings;
-	get_child(name: typeof ChildKeys.ImageItem): ImageItemSettings;
-	get_child(name: typeof ChildKeys.FileItem): FileItemSettings;
-	get_child(name: typeof ChildKeys.LinkItem): LinkItemSettings;
-	get_child(name: typeof ChildKeys.CharacterItem): CharacterItemSettings;
-	get_child(name: typeof ChildKeys.Theme): ThemeSettings;
+export interface CopyousSettings extends TypedSettings<SettingsTypes, SettingsEnumTypes> {
+	get_child(name: 'text-item'): TextItemSettings;
+	get_child(name: 'code-item'): CodeItemSettings;
+	get_child(name: 'image-item'): ImageItemSettings;
+	get_child(name: 'file-item'): FileItemSettings;
+	get_child(name: 'link-item'): LinkItemSettings;
+	get_child(name: 'character-item'): CharacterItemSettings;
+	get_child(name: 'theme'): ThemeSettings;
 }
 
 export function bind_enum<T, TEnum extends { [K in KeysWithValue<T, 'enum'> | KeysWithValue<T, 'flags'>]: unknown }>(
