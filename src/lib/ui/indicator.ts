@@ -255,6 +255,8 @@ export class ClipboardIndicator extends PanelMenu.Button {
 	}
 
 	override destroy() {
+		// The binding would otherwise keep writing to the destroyed switch
+		Gio.Settings.unbind(this._incognitoSwitch, 'state');
 		this.ext.settings.disconnectObject(this);
 
 		super.destroy();
