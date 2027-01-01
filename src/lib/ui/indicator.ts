@@ -8,10 +8,7 @@ import St from 'gi://St';
 
 import { gettext as _, ngettext } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as animationUtils from 'resource:///org/gnome/shell/misc/animationUtils.js';
-import * as CheckBox from 'resource:///org/gnome/shell/ui/checkBox.js';
-import * as Dialog from 'resource:///org/gnome/shell/ui/dialog.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
@@ -20,52 +17,13 @@ import { Color } from '../common/color.js';
 import { ItemType } from '../common/constants.js';
 import { registerClass } from '../common/gjs.js';
 import { Icon, loadIcon } from '../common/icons.js';
-import { ClipboardHistory, IndicatorDisplay } from '../common/settings.js';
+import { IndicatorDisplay } from '../common/settings.js';
 import { ClipboardEntry } from '../database/database.js';
 import { VERSION } from '../misc/compatibility.js';
+import { ClearHistoryMenuItem } from './components/clearHistory.js';
 
 /** Long text is cut before it reaches the panel, which would lay it out character by character */
 const MAX_LABEL_LENGTH = 200;
-
-@registerClass({
-	Signals: {
-		'clear-history': {
-			param_types: [GObject.TYPE_INT],
-		},
-	},
-})
-export class ConfirmClearHistoryDialog extends ModalDialog.ModalDialog {
-	constructor() {
-		super();
-
-		const content = new Dialog.MessageDialogContent({
-			title: _('Clear Clipboard History?'),
-			description: _('Are you sure you want to clear your clipboard history?'),
-		});
-		this.contentLayout.add_child(content);
-
-		const checkbox = new CheckBox.CheckBox(_('Clear Pinned/Tagged Items'));
-		content.add_child(checkbox);
-
-		this.addButton({
-			label: _('Cancel'),
-			action: this.close.bind(this),
-			default: true,
-			key: Clutter.KEY_Escape,
-		});
-
-		this.addButton({
-			label: _('Clear'),
-			action: () => {
-				this.emit(
-					'clear-history',
-					checkbox.checked ? ClipboardHistory.Clear : ClipboardHistory.KeepPinnedAndTagged,
-				);
-				this.close();
-			},
-		});
-	}
-}
 
 @registerClass({
 	Signals: {
@@ -80,6 +38,7 @@ export class ClipboardIndicator extends PanelMenu.Button {
 	private readonly _box: St.BoxLayout;
 	private readonly _icon: St.Icon;
 	private readonly _incognitoSwitch: PopupMenu.PopupSwitchMenuItem;
+	private readonly _clearItem: ClearHistoryMenuItem;
 	private _previewWidget?: St.Widget;
 
 	constructor(private ext: CopyousExtension) {
@@ -101,7 +60,12 @@ export class ClipboardIndicator extends PanelMenu.Button {
 		this._incognitoSwitch = new PopupMenu.PopupSwitchMenuItem(_('Incognito Mode'), false);
 		this.menu.addMenuItem(this._incognitoSwitch);
 		this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-		this.menu.addAction(_('Clear History'), () => this.confirmClearHistory());
+		this._clearItem = new ClearHistoryMenuItem();
+		this.menu.addMenuItem(this._clearItem);
+		this._clearItem.connect('clear-history', (_item, history: number) => this.emit('clear-history', history));
+		this.menu.connect('open-state-changed', (_menu, open: boolean) => {
+			if (!open) this._clearItem.disarm();
+		});
 		this.menu.addAction(_('Settings'), () => ext.openPreferences());
 
 		// Add to panel
@@ -223,12 +187,6 @@ export class ClipboardIndicator extends PanelMenu.Button {
 			gicon: Gio.BytesIcon.new(bytes),
 			y_align: Clutter.ActorAlign.CENTER,
 		});
-	}
-
-	private confirmClearHistory() {
-		const dialog = new ConfirmClearHistoryDialog();
-		dialog.connect('clear-history', (_dialog, history) => this.emit('clear-history', history));
-		dialog.open();
 	}
 
 	override vfunc_button_press_event(event: Clutter.Event): boolean {

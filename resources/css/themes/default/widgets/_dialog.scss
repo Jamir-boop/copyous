@@ -1,3 +1,16 @@
+@mixin dialog_clear_confirm {
+	@include button(normal, $c: -st-accent-color, $tc: -st-accent-fg-color, $style: default);
+	&:focus {
+		@include button(focus, $c: -st-accent-color, $tc: -st-accent-fg-color, $style: default);
+	}
+	&:hover {
+		@include button(hover, $c: -st-accent-color, $tc: -st-accent-fg-color, $style: default);
+	}
+	&:active {
+		@include button(active, $c: -st-accent-color, $tc: -st-accent-fg-color, $style: default);
+	}
+}
+
 .clipboard-dialog {
 	background-color: $bg_color;
 	border-radius: $alert_radius;
@@ -38,10 +51,19 @@
 				}
 			}
 
+			.dialog-clear-box {
+				spacing: $base_padding * 2;
+				margin-left: $base_padding;
+			}
+
 			.dialog-header-button {
 				@extend %surface_button;
 				border-radius: $forced_circular_radius;
 				min-height: to_em(22px);
+
+				&.confirm {
+					@include dialog_clear_confirm;
+				}
 			}
 		}
 	}
@@ -76,6 +98,17 @@
 			@extend %surface_button;
 			border-radius: $forced_circular_radius;
 			min-height: to_em(12px);
+
+			&.confirm {
+				@include dialog_clear_confirm;
+				// The vertical window is only as wide as a card. The default button padding does not fit.
+				padding-left: $base_padding * 2;
+				padding-right: $base_padding * 2;
+			}
+		}
+
+		.dialog-clear-box {
+			spacing: $base_padding * 1.5;
 		}
 	}
 

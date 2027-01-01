@@ -1,5 +1,6 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -856,6 +857,314 @@ async function testUnredirect(extension: CopyousExtension) {
 	}
 }
 
+async function testClearConfirmation(extension: CopyousExtension) {
+	const settings = extension.settings;
+	const dialog = extension.clipboardDialog!;
+	const indicator = extension['indicator']!;
+	const orientation = settings.get_enum('clipboard-orientation');
+	const incognito = settings.get_boolean('incognito');
+	const showAtPointer = settings.get_boolean('show-at-pointer');
+	const positionHorizontal = settings.get_enum('clipboard-position-horizontal');
+	const positionVertical = settings.get_enum('clipboard-position-vertical');
+	settings.set_boolean('incognito', false);
+	settings.set_boolean('show-at-pointer', false);
+	settings.set_enum('clipboard-position-horizontal', 0);
+	settings.set_enum('clipboard-position-vertical', 0);
+
+	const seat = Clutter.get_default_backend().get_default_seat();
+	const pointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
+	const keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+	const container = dialog['_scrollView']['_scrollContainer'];
+	const cards = () => container.get_children().filter((child: Clutter.Actor) => 'entry' in child) as ClipboardItem[];
+	const has = (text: string) => cards().some((card) => card.entry.content === text);
+	const doubleClick = Clutter.Settings.get_default().double_click_time;
+	assert(doubleClick >= 80, `The double-click time is ${doubleClick} ms`);
+
+	async function click(actor: Clutter.Actor) {
+		await clickAt(actor, 0);
+	}
+
+	/** Two presses 5 ms apart, queued before either is handled. */
+	async function clickPair(actor: Clutter.Actor) {
+		await clickAt(actor, 5000, false);
+	}
+
+	/** Two fast presses on the left of a row, clear of a checkbox at the right end. */
+	async function clickLeftPair(actor: Clutter.Actor) {
+		await clickAt(actor, 5000, true);
+	}
+
+	async function clickAt(actor: Clutter.Actor, secondUs: number, left = false) {
+		const box = actor.get_transformed_extents();
+		const x = left ? box.get_x() + 14 : box.get_x() + box.get_width() / 2;
+		const y = box.get_y() + box.get_height() / 2;
+		pointer.notify_absolute_motion(GLib.get_monotonic_time(), x, y);
+		await Scripting.sleep(30);
+		const time = GLib.get_monotonic_time();
+		pointer.notify_button(time, Clutter.BUTTON_PRIMARY, Clutter.ButtonState.PRESSED);
+		pointer.notify_button(time + 1000, Clutter.BUTTON_PRIMARY, Clutter.ButtonState.RELEASED);
+		if (secondUs !== 0) {
+			pointer.notify_button(time + secondUs, Clutter.BUTTON_PRIMARY, Clutter.ButtonState.PRESSED);
+			pointer.notify_button(time + secondUs + 1000, Clutter.BUTTON_PRIMARY, Clutter.ButtonState.RELEASED);
+		}
+		await Scripting.sleep(30);
+	}
+
+	async function tap(key: number) {
+		const time = GLib.get_monotonic_time();
+		keyboard.notify_keyval(time, key, Clutter.KeyState.PRESSED);
+		keyboard.notify_keyval(time + 1000, key, Clutter.KeyState.RELEASED);
+		await Scripting.sleep(30);
+	}
+
+	async function copied(text: string) {
+		const source = Meta.SelectionSourceMemory.new('text/plain;charset=utf-8', new TextEncoder().encode(text));
+		Shell.Global.get().display.get_selection().set_owner(Meta.SelectionType.SELECTION_CLIPBOARD, source);
+		await waitFor(() => has(text), `The copy ${text} is not in the window`);
+		return cards().find((card) => card.entry.content === text)!;
+	}
+
+	let n = 0;
+	async function seed() {
+		n += 1;
+		const plain = `plain ${n} kettle`;
+		const pinned = `pinned ${n} kettle`;
+		await copied(plain);
+		const card = await copied(pinned);
+		card.entry.pinned = true;
+		return { plain, pinned };
+	}
+
+	async function stillThere(where: string, plain: string, pinned: string) {
+		await Scripting.sleep(300);
+		assert(has(plain) && has(pinned), `${where} cleared an entry`);
+	}
+
+	async function openDialog() {
+		if (!dialog.opened) dialog.open();
+		await waitFor(() => dialog.mapped, 'The dialog did not open');
+		dialog['_header'].updateHeader(true, false);
+		await Scripting.sleep(200);
+	}
+
+	async function closeDialog() {
+		dialog.close();
+		await waitFor(() => !dialog.mapped, 'The dialog did not close');
+	}
+
+	async function openMenu() {
+		indicator.menu.open(0);
+		await waitFor(() => indicator.menu.isOpen, 'The menu did not open');
+		await Scripting.sleep(100);
+	}
+
+	const footer = () => dialog['_footer'].clearControl;
+	const header = () => dialog['_header'].clearControl;
+	const menuItem = () => indicator['_clearItem'];
+
+	try {
+		settings.set_enum('clipboard-orientation', Clutter.Orientation.VERTICAL);
+		let entries = await seed();
+		await openDialog();
+		assert(!header().visible, 'The header buttons stay visible in vertical mode');
+		assert(!header()['_checkbox'].is_visible(), 'The header checkbox is visible without its button');
+
+		const footerButton = () => footer()['_button'] as St.Button;
+		const footerCheckbox = () => footer()['_checkbox'] as St.Button;
+		assert(footerButton().label === 'Clear', 'The footer does not start at Clear');
+		const right = (actor: Clutter.Actor) => {
+			const box = actor.get_transformed_extents();
+			return box.get_x() + box.get_width();
+		};
+		const clearRight = right(footerButton());
+		const footerRight = right(dialog['_footer']);
+		assert(clearRight <= footerRight + 1, `Clear ends at ${clearRight}, the footer ends at ${footerRight}`);
+		await clickPair(footerButton());
+		const confirmRight = right(footerButton());
+		assert(
+			Math.abs(confirmRight - clearRight) <= 1,
+			`Confirm ends at ${confirmRight}, Clear ended at ${clearRight}`,
+		);
+		assert(confirmRight <= right(dialog['_footer']) + 1, 'Confirm is outside the footer');
+		assert(footerButton().label === 'Confirm', 'The footer did not arm');
+		assert(footerButton().has_style_class_name('confirm'), 'Confirm does not use the accent style');
+		assert(footerCheckbox().visible && !footerCheckbox().checked, 'The footer checkbox is not shown unchecked');
+		await stillThere('The footer clicks', entries.plain, entries.pinned);
+		assert(footerButton().label === 'Confirm', 'The immediate footer click disarmed');
+
+		footerButton().grab_key_focus();
+		await tap(Clutter.KEY_Left);
+		assert(footerCheckbox().has_key_focus(), 'Left did not focus the footer checkbox');
+		await tap(Clutter.KEY_space);
+		assert(footerCheckbox().checked, 'Space did not check the footer checkbox');
+		await tap(Clutter.KEY_Tab);
+		assert(footerButton().has_key_focus(), 'Tab did not focus the footer button');
+		await tap(Clutter.KEY_Escape);
+		assert(dialog.opened, 'Escape closed the dialog');
+		assert(footerButton().label === 'Clear' && !footerCheckbox().visible, 'Escape did not disarm the footer');
+
+		await click(footerButton());
+		await closeDialog();
+		await openDialog();
+		assert(footerButton().label === 'Clear' && !footerCheckbox().visible, 'Closing did not disarm the footer');
+
+		await click(footerButton());
+		await Scripting.sleep(doubleClick + 50);
+		await click(footerButton());
+		await waitFor(() => !has(entries.plain), 'The footer did not clear the plain entry');
+		assert(has(entries.pinned), 'The footer cleared the pinned entry');
+		assert(footerButton().label === 'Clear', 'The footer stayed armed after clearing');
+
+		entries = await seed();
+		await click(footerButton());
+		await waitFor(() => footerCheckbox().width > 0, 'The footer checkbox has no size');
+		await click(footerCheckbox());
+		assert(footerCheckbox().checked, 'The footer checkbox click did not check it');
+		assert(footerButton().label === 'Confirm', 'The footer checkbox click confirmed');
+		await stillThere('The footer checkbox click', entries.plain, entries.pinned);
+		await Scripting.sleep(doubleClick + 50);
+		await click(footerButton());
+		await waitFor(
+			() => !has(entries.plain) && !has(entries.pinned),
+			'The footer checkbox did not clear the pinned entry',
+		);
+
+		settings.set_enum('clipboard-orientation', Clutter.Orientation.HORIZONTAL);
+		entries = await seed();
+		await openDialog();
+		const headerButton = () => header()['_button'] as St.Button;
+		const headerCheckbox = () => header()['_checkbox'] as St.Button;
+		assert(header().visible && headerButton().label === 'Clear', 'The header button is not shown');
+		await clickPair(headerButton());
+		assert(
+			headerButton().label === 'Confirm' && headerCheckbox().visible && !headerCheckbox().checked,
+			'The header did not arm',
+		);
+		await stillThere('The header clicks', entries.plain, entries.pinned);
+		assert(headerButton().label === 'Confirm', 'The immediate header click disarmed');
+
+		settings.set_enum('clipboard-orientation', Clutter.Orientation.VERTICAL);
+		await Scripting.sleep(50);
+		assert(!header().visible, 'The armed header button stays visible in vertical mode');
+		assert(!headerCheckbox().mapped, 'The header checkbox stays on screen without its button');
+		settings.set_enum('clipboard-orientation', Clutter.Orientation.HORIZONTAL);
+		dialog['_header'].updateHeader(true, false);
+		await Scripting.sleep(50);
+		assert(
+			header().visible && headerCheckbox().visible,
+			'The header confirmation did not come back with its button',
+		);
+
+		headerButton().grab_key_focus();
+		await tap(Clutter.KEY_ISO_Left_Tab);
+		assert(headerCheckbox().has_key_focus(), 'Shift-Tab did not focus the header checkbox');
+		await tap(Clutter.KEY_Return);
+		assert(headerCheckbox().checked, 'Return did not check the header checkbox');
+		await tap(Clutter.KEY_Escape);
+		assert(dialog.opened, 'Escape closed the dialog from the header');
+		assert(headerButton().label === 'Clear' && !headerCheckbox().visible, 'Escape did not disarm the header');
+
+		await click(headerButton());
+		await closeDialog();
+		await openDialog();
+		assert(headerButton().label === 'Clear', 'Closing did not disarm the header');
+
+		await click(headerButton());
+		await Scripting.sleep(doubleClick + 50);
+		await click(headerButton());
+		await waitFor(() => !has(entries.plain), 'The header did not clear the plain entry');
+		assert(has(entries.pinned), 'The header cleared the pinned entry');
+
+		entries = await seed();
+		await click(headerButton());
+		await waitFor(() => headerCheckbox().width > 0, 'The header checkbox has no size');
+		await click(headerCheckbox());
+		assert(
+			headerCheckbox().checked && headerButton().label === 'Confirm',
+			'The header checkbox click did not check it',
+		);
+		await stillThere('The header checkbox click', entries.plain, entries.pinned);
+		await Scripting.sleep(doubleClick + 50);
+		await click(headerButton());
+		await waitFor(
+			() => !has(entries.plain) && !has(entries.pinned),
+			'The header checkbox did not clear the pinned entry',
+		);
+
+		await closeDialog();
+		entries = await seed();
+		await openMenu();
+		const item = menuItem();
+		const menuCheckbox = () => item['_checkbox'] as St.Button;
+		await clickLeftPair(item);
+		assert(indicator.menu.isOpen, 'The first menu click closed the menu');
+		assert(
+			item.label.text === 'Confirm' && menuCheckbox().visible && !menuCheckbox().checked,
+			'The menu did not arm',
+		);
+		await stillThere('The menu clicks', entries.plain, entries.pinned);
+		assert(indicator.menu.isOpen && item.label.text === 'Confirm', 'The immediate menu click confirmed');
+
+		item.grab_key_focus();
+		await tap(Clutter.KEY_Right);
+		assert(menuCheckbox().has_key_focus(), 'Right did not focus the menu checkbox');
+		await tap(Clutter.KEY_space);
+		assert(menuCheckbox().checked, 'Space did not check the menu checkbox');
+		assert(indicator.menu.isOpen, 'Checking the menu checkbox closed the menu');
+		await stillThere('The menu checkbox key', entries.plain, entries.pinned);
+		await click(menuCheckbox());
+		assert(!menuCheckbox().checked, 'The menu checkbox click did not toggle it');
+		assert(indicator.menu.isOpen && item.label.text === 'Confirm', 'The menu checkbox click confirmed');
+		await stillThere('The menu checkbox click', entries.plain, entries.pinned);
+
+		indicator.menu.close(0);
+		await openMenu();
+		assert(item.label.text === 'Clear History' && !menuCheckbox().visible, 'Closing the menu did not disarm');
+		item.grab_key_focus();
+		await tap(Clutter.KEY_Return);
+		assert(indicator.menu.isOpen && item.label.text === 'Confirm', 'Return did not arm the menu');
+		await tap(Clutter.KEY_Tab);
+		assert(menuCheckbox().has_key_focus(), 'Tab did not focus the menu checkbox');
+		indicator.menu.close(0);
+		await openMenu();
+		assert(item.label.text === 'Clear History', 'The menu stayed armed');
+
+		await click(item.label);
+		await Scripting.sleep(doubleClick + 50);
+		await click(item.label);
+		await waitFor(() => !has(entries.plain), 'The menu did not clear the plain entry');
+		assert(has(entries.pinned), 'The menu cleared the pinned entry');
+		assert(!indicator.menu.isOpen, 'Confirm left the menu open');
+
+		entries = await seed();
+		await openMenu();
+		await click(item.label);
+		await waitFor(() => menuCheckbox().width > 0, 'The menu checkbox has no size');
+		await click(menuCheckbox());
+		assert(menuCheckbox().checked, 'The menu checkbox click did not check it');
+		assert(indicator.menu.isOpen, 'Checking the menu checkbox from a click closed the menu');
+		await stillThere('The menu checkbox before confirm', entries.plain, entries.pinned);
+		await Scripting.sleep(doubleClick + 50);
+		await click(item.label);
+		await waitFor(
+			() => !has(entries.plain) && !has(entries.pinned),
+			'The menu checkbox did not clear the pinned entry',
+		);
+		assert(!indicator.menu.isOpen, 'The menu stayed open after clearing');
+	} finally {
+		indicator.menu.close(0);
+		if (dialog.opened) {
+			dialog.close();
+			await waitFor(() => !dialog.mapped, 'The dialog did not close after the clear test');
+		}
+		settings.set_enum('clipboard-orientation', orientation);
+		settings.set_boolean('incognito', incognito);
+		settings.set_boolean('show-at-pointer', showAtPointer);
+		settings.set_enum('clipboard-position-horizontal', positionHorizontal);
+		settings.set_enum('clipboard-position-vertical', positionVertical);
+	}
+}
+
 export async function run() {
 	const extension = await waitForExtensionState();
 	const settings = extension.settings;
@@ -878,6 +1187,7 @@ export async function run() {
 	await Scripting.sleep(1000);
 
 	try {
+		await testClearConfirmation(extension);
 		await testDialog(extension);
 		await testUnredirect(extension);
 	} finally {

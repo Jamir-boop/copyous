@@ -23,8 +23,8 @@ import { ClipboardEntry } from '../database/database.js';
 import { VERSION } from '../misc/compatibility.js';
 import { Shortcut } from '../misc/shortcuts.js';
 import { ClipboardScrollView } from './clipboardScrollView.js';
+import { ClearHistoryControl } from './components/clearHistory.js';
 import { ClipboardItemMenu } from './components/clipboardItemMenu.js';
-import { ConfirmClearHistoryDialog } from './indicator.js';
 import { CharacterItem } from './items/characterItem.js';
 import { CodeItem } from './items/codeItem.js';
 import { ColorItem } from './items/colorItem.js';
@@ -89,7 +89,6 @@ class IncognitoButton extends St.Button {
 	},
 	Signals: {
 		'open-settings': {},
-		'clear-history': {},
 	},
 })
 class ClipboardDialogHeader extends St.Widget {
@@ -97,7 +96,7 @@ class ClipboardDialogHeader extends St.Widget {
 	private readonly _headerBox: CenterBox;
 	private readonly _settingsButton: St.Button;
 	private readonly _incognitoButton: St.Button;
-	private readonly _clearButton: St.Button;
+	readonly clearControl: ClearHistoryControl;
 
 	public readonly searchEntry: SearchEntry;
 
@@ -134,13 +133,8 @@ class ClipboardDialogHeader extends St.Widget {
 		this._headerBox.centerWidget = this.searchEntry;
 
 		// End
-		this._clearButton = new St.Button({
-			style_class: 'dialog-header-button',
-			label: _('Clear'),
-			can_focus: true,
-		});
-		this._clearButton.connect('clicked', () => this.emit('clear-history'));
-		this._headerBox.addSuffix(this._clearButton);
+		this.clearControl = new ClearHistoryControl('dialog-header-button');
+		this._headerBox.addSuffix(this.clearControl);
 
 		// Bind properties
 		this.ext.settings.connectObject(
@@ -159,7 +153,7 @@ class ClipboardDialogHeader extends St.Widget {
 	set showButtons(show: boolean) {
 		this._settingsButton.visible = show;
 		this._incognitoButton.visible = show;
-		this._clearButton.visible = show;
+		this.clearControl.visible = show;
 	}
 
 	updateHeader(show: boolean, animate: boolean = true) {
@@ -208,10 +202,11 @@ class ClipboardDialogHeader extends St.Widget {
 @registerClass({
 	Signals: {
 		'open-settings': {},
-		'clear-history': {},
 	},
 })
 class ClipboardDialogFooter extends St.BoxLayout {
+	readonly clearControl: ClearHistoryControl;
+
 	constructor(ext: CopyousExtension) {
 		super({
 			style_class: 'dialog-footer',
@@ -236,15 +231,8 @@ class ClipboardDialogFooter extends St.BoxLayout {
 			}),
 		);
 
-		const clearButton = new St.Button({
-			style_class: 'dialog-footer-button',
-			label: _('Clear'),
-			can_focus: true,
-			x_align: Clutter.ActorAlign.END,
-			x_expand: true,
-		});
-		clearButton.connect('clicked', () => this.emit('clear-history'));
-		this.add_child(clearButton);
+		this.clearControl = new ClearHistoryControl('dialog-footer-button');
+		this.add_child(this.clearControl);
 	}
 }
 
@@ -323,7 +311,9 @@ export class ClipboardDialog extends Clutter.Actor {
 		this._dialog.add_child(this._header);
 
 		this._header.connect('open-settings', this.openSettings.bind(this));
-		this._header.connect('clear-history', this.confirmClearHistory.bind(this));
+		this._header.clearControl.connect('clear-history', (_control, history: number) =>
+			this.emit('clear-history', history),
+		);
 		this._header.searchEntry.connect('search', (_, query: SearchQuery) => this._scrollView.search(query));
 		this._header.searchEntry.connect('activate', () => this._scrollView.activateFirst());
 
@@ -350,7 +340,9 @@ export class ClipboardDialog extends Clutter.Actor {
 		this._footer = new ClipboardDialogFooter(ext);
 		this._dialog.add_child(this._footer);
 		this._footer.connect('open-settings', this.openSettings.bind(this));
-		this._footer.connect('clear-history', this.confirmClearHistory.bind(this));
+		this._footer.clearControl.connect('clear-history', (_control, history: number) =>
+			this.emit('clear-history', history),
+		);
 
 		// Clipboard item menu
 		this._clipboardItemMenu = new ClipboardItemMenu(ext);
@@ -507,6 +499,7 @@ export class ClipboardDialog extends Clutter.Actor {
 	public close() {
 		if (!this.opened) return;
 
+		this._disarmClear();
 		this._closing = true;
 		this.opened = false;
 		this._updateCursor = true;
@@ -812,10 +805,10 @@ export class ClipboardDialog extends Clutter.Actor {
 		this.close();
 	}
 
-	private confirmClearHistory() {
-		const dialog = new ConfirmClearHistoryDialog();
-		dialog.connect('clear-history', (_dialog, history) => this.emit('clear-history', history));
-		dialog.open();
+	private _disarmClear(): boolean {
+		const headerArmed = this._header.clearControl.disarm();
+		const footerArmed = this._footer.clearControl.disarm();
+		return headerArmed || footerArmed;
 	}
 
 	private updatePosition() {
@@ -903,8 +896,9 @@ export class ClipboardDialog extends Clutter.Actor {
 	override vfunc_key_press_event(event: Clutter.Event): boolean {
 		const key = event.get_key_symbol();
 
-		// Close on escape
+		// A confirmation takes the first Escape. The next one closes.
 		if (key === Clutter.KEY_Escape) {
+			if (this._disarmClear()) return Clutter.EVENT_STOP;
 			this.close();
 			return Clutter.EVENT_STOP;
 		}
