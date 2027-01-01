@@ -556,7 +556,6 @@ export class ActionsGroup extends Adw.PreferencesGroup {
 		this._actions = actions;
 		const jsobjects = actions.map((a) => new JsObjectWrapper(a));
 		this._model.splice(0, this._model.n_items, jsobjects);
-		this.notify('actions');
 	}
 
 	private createRow(action: JsObjectWrapper<Action | ActionSubmenu>): ActionRow | ActionSubmenuRow {

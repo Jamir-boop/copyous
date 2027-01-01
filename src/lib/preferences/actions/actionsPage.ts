@@ -39,6 +39,7 @@ export class ActionsPage extends Adw.PreferencesPage {
 	private _config: ActionConfig;
 	private readonly _actionsGroup: ActionsGroup;
 	private readonly _defaultsPage: ActionDefaultsPage;
+	private readonly _defaultsChangedId: number;
 	private readonly _restoreButton: Adw.PreferencesRow;
 	private readonly _restoreBadge: Gtk.Label;
 
@@ -95,14 +96,11 @@ export class ActionsPage extends Adw.PreferencesPage {
 
 		this._defaultsPage = new ActionDefaultsPage(this._config);
 		defaultsButton.connect('activated', () => window.push_subpage(this._defaultsPage));
-		this._defaultsPage.connect('notify::defaults', () => saveConfig(prefs, this._config));
+		this._defaultsChangedId = this._defaultsPage.connect('notify::defaults', () => saveConfig(prefs, this._config));
 
 		this._actionsGroup.connect('notify::actions', () => {
 			this._config.actions = this._actionsGroup.actions;
-			this._defaultsPage.update(this._config);
-
-			saveConfig(prefs, this._config);
-			this.updateRestoreButton();
+			this.update();
 		});
 	}
 
@@ -119,11 +117,8 @@ export class ActionsPage extends Adw.PreferencesPage {
 		if (!confirmed) return;
 
 		this._config = mergeConfig(this._config, defaultConfig(this.prefs));
-		saveConfig(this.prefs, this._config, true);
-		this.updateRestoreButton();
-
 		this._actionsGroup.actions = this._config.actions;
-		this._defaultsPage.update(this._config);
+		this.update(true);
 	}
 
 	private async reset() {
@@ -136,11 +131,18 @@ export class ActionsPage extends Adw.PreferencesPage {
 		if (!confirmed) return;
 
 		this._config = defaultConfig(this.prefs);
-		saveConfig(this.prefs, this._config, true);
-		this.updateRestoreButton();
-
 		this._actionsGroup.actions = this._config.actions;
+		this.update(true);
+	}
+
+	private update(backup: boolean = false) {
+		// Every default that is updated also notifies, but the configuration must only be written once
+		this._defaultsPage.block_signal_handler(this._defaultsChangedId);
 		this._defaultsPage.update(this._config);
+		this._defaultsPage.unblock_signal_handler(this._defaultsChangedId);
+
+		saveConfig(this.prefs, this._config, backup);
+		this.updateRestoreButton();
 	}
 
 	private updateRestoreButton() {
