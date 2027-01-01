@@ -216,7 +216,7 @@ export class ClipboardScrollView extends St.ScrollView {
 			start = adjustment.value;
 		}
 
-		const value = Math.clamp(start + delta * step, adjustment.lower, adjustment.upper);
+		const value = Math.clamp(start + delta * step, adjustment.lower, adjustment.upper - adjustment.page_size);
 
 		if (value === adjustment.value) return Clutter.EVENT_STOP;
 

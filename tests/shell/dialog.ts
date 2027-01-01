@@ -315,6 +315,32 @@ async function testDialog(extension: CopyousExtension) {
 		await close();
 	}
 
+	async function testWheel() {
+		const seat = Clutter.get_default_backend().get_default_seat();
+		const pointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
+		const adjustment = scrollView.vadjustment;
+		const end = () => adjustment.upper - adjustment.page_size;
+		const scroll = (direction: Clutter.ScrollDirection) =>
+			pointer.notify_discrete_scroll(GLib.get_monotonic_time(), direction, Clutter.ScrollSource.WHEEL);
+
+		fill();
+		await open();
+		const { x, y } = scrollView.get_transformed_extents().get_center();
+		pointer.notify_absolute_motion(GLib.get_monotonic_time(), x, y);
+		scrollView.selectItem(ENTRY_COUNT - 1);
+		await settle('Before the wheel');
+		assert(adjustment.value === end(), `The last card is at ${adjustment.value}, not at the end ${end()}`);
+
+		// Shorter than the animation
+		scroll(Clutter.ScrollDirection.DOWN);
+		await Scripting.sleep(50);
+		assert(!adjustment.get_transition('value'), 'The wheel starts an animation that moves nothing at the end');
+		scroll(Clutter.ScrollDirection.UP);
+		await Scripting.sleep(50);
+		assert(adjustment.get_transition('value') && adjustment.value < end(), 'The wheel does not scroll');
+		await close();
+	}
+
 	const getCodeLabel = (card: ClipboardItem) => (card as CodeItem)['_code'];
 
 	function testHighlighting() {
@@ -447,6 +473,7 @@ async function testDialog(extension: CopyousExtension) {
 		settings.set_int('clipboard-size', 700);
 		testHighlighting();
 		await testStatus();
+		await testWheel();
 		await testDeletedCards();
 		await testLayout('Vertical');
 
