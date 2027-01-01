@@ -105,38 +105,21 @@ class GuideDialog extends Adw.Dialog {
 			title: guideTitle,
 		});
 		content.append(installGuide);
-		installGuide.add(
-			new Adw.ActionRow({
-				title: 'Fedora',
-				subtitle: `sudo dnf install ${fedora}`,
-				subtitle_selectable: true,
-				css_classes: ['property'],
-			}),
-		);
-		installGuide.add(
-			new Adw.ActionRow({
-				title: 'Arch Linux',
-				subtitle: `sudo pacman -S ${arch}`,
-				subtitle_selectable: true,
-				css_classes: ['property'],
-			}),
-		);
-		installGuide.add(
-			new Adw.ActionRow({
-				title: 'Ubuntu/Debian',
-				subtitle: `sudo apt install ${ubuntu}`,
-				subtitle_selectable: true,
-				css_classes: ['property'],
-			}),
-		);
-		installGuide.add(
-			new Adw.ActionRow({
-				title: 'OpenSUSE',
-				subtitle: `sudo zypper install ${opensuse}`,
-				subtitle_selectable: true,
-				css_classes: ['property'],
-			}),
-		);
+		for (const [name, command] of [
+			['Fedora', `sudo dnf install ${fedora}`],
+			['Arch Linux', `sudo pacman -S ${arch}`],
+			['Ubuntu/Debian', `sudo apt install ${ubuntu}`],
+			['OpenSUSE', `sudo zypper install ${opensuse}`],
+		] as const) {
+			installGuide.add(
+				new Adw.ActionRow({
+					title: name,
+					subtitle: command,
+					subtitle_selectable: true,
+					css_classes: ['property'],
+				}),
+			);
+		}
 	}
 }
 
@@ -275,51 +258,50 @@ async function downloadHljsModule(
 	}
 }
 
-async function downloadHljs(prefs: ExtensionPreferences, cancellable: Gio.Cancellable): Promise<boolean> {
-	const path = getHljsPath(prefs);
-	let prefUrl = null;
-	for (const url of HljsUrls) {
-		if (prefUrl) prefs.getLogger().warn(`Failed to download highlight.js from '${prefUrl}'. Trying next cdn`);
-		prefUrl = url;
+async function downloadFirst(
+	prefs: ExtensionPreferences,
+	what: string,
+	urls: string[],
+	hash: string,
+	path: Gio.File,
+	cancellable: Gio.Cancellable,
+): Promise<boolean> {
+	let previous: string | null = null;
+	for (const url of urls) {
+		if (previous) prefs.getLogger().warn(`Failed to download ${what} from '${previous}'. Trying next cdn`);
+		previous = url;
 
 		// eslint-disable-next-line no-await-in-loop
-		if (await downloadHljsModule(prefs, url, HljsSha512, path, cancellable)) {
-			return true;
-		}
+		if (await downloadHljsModule(prefs, url, hash, path, cancellable)) return true;
 	}
 
-	prefs.getLogger().error(`Failed to download highlight.js from '${prefUrl}'`);
+	prefs.getLogger().error(`Failed to download ${what} from '${previous}'`);
 	return false;
 }
 
-export async function downloadHljsLanguage(
+function downloadHljs(prefs: ExtensionPreferences, cancellable: Gio.Cancellable): Promise<boolean> {
+	return downloadFirst(prefs, 'highlight.js', HljsUrls, HljsSha512, getHljsPath(prefs), cancellable);
+}
+
+export function downloadHljsLanguage(
 	prefs: ExtensionPreferences,
 	language: string,
 	hash: string,
 	path: Gio.File,
 	cancellable: Gio.Cancellable,
-) {
-	let prefUrl = null;
-	for (const url of getHljsLanguageUrls(language)) {
-		if (prefUrl)
-			prefs
-				.getLogger()
-				.warn(`Failed to download highlight.js language '${language}' from '${prefUrl}'. Trying next cdn`);
-		prefUrl = url;
-
-		// eslint-disable-next-line no-await-in-loop
-		if (await downloadHljsModule(prefs, url, hash, path, cancellable)) {
-			return true;
-		}
-	}
-
-	prefs.getLogger().error(`Failed to download highlight.js language '${language}' from '${prefUrl}'`);
-	return false;
+): Promise<boolean> {
+	return downloadFirst(
+		prefs,
+		`highlight.js language '${language}'`,
+		getHljsLanguageUrls(language),
+		hash,
+		path,
+		cancellable,
+	);
 }
 
 @registerClass({
 	Properties: {
-		libgda: GObject.ParamSpec.boolean('libgda', null, null, GObject.ParamFlags.READABLE, false),
 		gsound: GObject.ParamSpec.boolean('gsound', null, null, GObject.ParamFlags.READABLE, false),
 		hljs: GObject.ParamSpec.boolean('hljs', null, null, GObject.ParamFlags.READABLE, false),
 	},
@@ -328,7 +310,6 @@ export async function downloadHljsLanguage(
 	},
 })
 export class DependenciesWarningButton extends Gtk.MenuButton {
-	private _libgda: boolean = false;
 	private _gsound: boolean = false;
 	private _hljs: boolean = false;
 
@@ -439,9 +420,7 @@ export class DependenciesWarningButton extends Gtk.MenuButton {
 		// Checks
 		checkGda(prefs)
 			.then((libgda) => {
-				this._libgda = libgda;
 				if (libgda) this.deleteItem('libgda');
-				this.notify('libgda');
 			})
 			.catch(() => prefs.getLogger().warn('Libgda check failed'));
 
@@ -469,10 +448,6 @@ export class DependenciesWarningButton extends Gtk.MenuButton {
 				this.notify('hljs');
 			})
 			.catch(() => prefs.getLogger().warn('Highlight.js check failed'));
-	}
-
-	get libgda(): boolean {
-		return this._libgda;
 	}
 
 	get gsound(): boolean {

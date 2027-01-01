@@ -54,78 +54,6 @@ class Language extends GObject.Object {
 	}
 }
 
-@registerClass({
-	Properties: {
-		search: GObject.ParamSpec.string('search', null, null, GObject.ParamFlags.READWRITE, ''),
-		installed: GObject.ParamSpec.boolean('installed', null, null, GObject.ParamFlags.READWRITE, false),
-	},
-})
-class LanguageFilter extends Gtk.Filter {
-	private _search: string = '';
-	private _installed: boolean = false;
-
-	constructor() {
-		super();
-	}
-
-	get search() {
-		return this._search;
-	}
-
-	set search(search: string) {
-		search = search.toLocaleLowerCase();
-		if (search === this.search) return;
-
-		let change: Gtk.FilterChange;
-		if (search === '') {
-			change = Gtk.FilterChange.LESS_STRICT;
-		} else if (this.search === '') {
-			change = Gtk.FilterChange.MORE_STRICT;
-		} else if (search.includes(this.search)) {
-			change = Gtk.FilterChange.MORE_STRICT;
-		} else if (this.search.includes(search)) {
-			change = Gtk.FilterChange.LESS_STRICT;
-		} else {
-			change = Gtk.FilterChange.DIFFERENT;
-		}
-
-		this._search = search;
-
-		this.changed(change);
-		this.notify('search');
-	}
-
-	get installed() {
-		return this._installed;
-	}
-
-	set installed(installed: boolean) {
-		if (installed === this.installed) return;
-
-		this._installed = installed;
-
-		const change = installed ? Gtk.FilterChange.MORE_STRICT : Gtk.FilterChange.LESS_STRICT;
-		this.changed(change);
-		this.notify('installed');
-	}
-
-	override vfunc_get_strictness(): Gtk.FilterMatch {
-		return this.search !== '' || this.installed ? Gtk.FilterMatch.SOME : Gtk.FilterMatch.ALL;
-	}
-
-	override vfunc_match(item?: GObject.Object | null): boolean {
-		if (!(item instanceof Language)) return false;
-
-		if (this.installed && !(item.installed || item.isDefault)) return false;
-
-		const name = item.languageName.toLocaleLowerCase();
-		if (name.includes(this.search)) return true;
-
-		const language = item.language.toLocaleLowerCase();
-		return language.includes(this.search);
-	}
-}
-
 Gio._promisify(Gio.File.prototype, 'delete_async');
 
 @registerClass({
@@ -143,7 +71,7 @@ class LanguageWidget extends Gtk.ListBox {
 	private readonly _delete: Gtk.Image;
 	private readonly _spinner: Adw.Spinner;
 
-	private _cancellable: Map<string, Gio.Cancellable> = new Map();
+	private _cancellable: Gio.Cancellable | null = null;
 
 	constructor(
 		private prefs: ExtensionPreferences,
@@ -184,7 +112,7 @@ class LanguageWidget extends Gtk.ListBox {
 		this.updateVisibility();
 
 		// Cancel connections
-		this.connect('destroy', () => this._cancellable.forEach((c) => c.cancel()));
+		this.connect('destroy', () => this._cancellable?.cancel());
 	}
 
 	override vfunc_state_flags_changed(previous_state_flags: Gtk.StateFlags) {
@@ -221,16 +149,15 @@ class LanguageWidget extends Gtk.ListBox {
 
 		if (!this.language.installed) {
 			// Install
-			const cancellable = new Gio.Cancellable();
-			this._cancellable.set(this.language.languageName, cancellable);
+			this._cancellable = new Gio.Cancellable();
 			const success = await downloadHljsLanguage(
 				this.prefs,
 				this.language.languageName,
 				this.language.hash,
 				this.language.file,
-				cancellable,
+				this._cancellable,
 			);
-			this._cancellable.delete(this.language.languageName);
+			this._cancellable = null;
 
 			const installed = success ? this.language.checkInstalled() : false;
 			if (installed) this.emit('changed');
@@ -279,7 +206,9 @@ class LanguageWidget extends Gtk.ListBox {
 class HighlightJsPage extends Adw.NavigationPage {
 	private readonly _page: Adw.PreferencesPage;
 	private readonly _list: Gtk.FlowBox;
-	private readonly _filter: LanguageFilter;
+	private readonly _filter: Gtk.CustomFilter;
+	private _hljs = false;
+	private _languagesReady = false;
 
 	constructor(
 		private prefs: ExtensionPreferences,
@@ -312,8 +241,6 @@ class HighlightJsPage extends Adw.NavigationPage {
 		});
 		languagesGroup.add(this._list);
 
-		this._filter = new LanguageFilter();
-
 		// Search
 		const suffix = new Gtk.Box({ spacing: 6 });
 		languagesGroup.set_header_suffix(suffix);
@@ -321,16 +248,34 @@ class HighlightJsPage extends Adw.NavigationPage {
 		const searchEntry = new Gtk.SearchEntry({
 			placeholder_text: _('Search'),
 		});
-		searchEntry.bind_property('text', this._filter, 'search', GObject.BindingFlags.DEFAULT);
 		suffix.append(searchEntry);
 
 		const installed = new Gtk.ToggleButton({ icon_name: Icon.CheckOutline });
-		installed.bind_property('active', this._filter, 'installed', GObject.BindingFlags.DEFAULT);
 		suffix.append(installed);
+
+		this._filter = Gtk.CustomFilter.new((item) => {
+			const language = item as Language;
+			if (installed.active && !language.installed && !language.isDefault) return false;
+
+			const search = searchEntry.text.toLocaleLowerCase();
+			return [language.languageName, language.language].some((name) => name.toLocaleLowerCase().includes(search));
+		});
+		searchEntry.connect('notify::text', () => this._filter.changed(Gtk.FilterChange.DIFFERENT));
+		installed.connect('notify::active', () => this._filter.changed(Gtk.FilterChange.DIFFERENT));
+
+		// The 192 language rows are only needed once this page is shown
+		this.connect('map', () => this.showLanguages());
+	}
+
+	private showLanguages() {
+		if (this._languagesReady || !this._hljs) return;
+		this._languagesReady = true;
+		this.initLanguages().catch(() => {});
 	}
 
 	set hljs(hljs: boolean) {
-		if (hljs) this.initLanguages().catch(() => {});
+		this._hljs = hljs;
+		if (this.get_mapped()) this.showLanguages();
 	}
 
 	private async initLanguages() {
