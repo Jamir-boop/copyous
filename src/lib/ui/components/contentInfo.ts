@@ -249,8 +249,9 @@ export async function tryCreateMediaFileInfo(
 	cancellable: Gio.Cancellable,
 ): Promise<MediaInfo | null> {
 	try {
-		const { duration, success } = await ext.mediaProbe.probe(file.get_uri(), cancellable);
-		if (cancellable.is_cancelled() || !success || duration === undefined) return null;
+		const result = await ext.mediaProbe.probe(file.get_uri(), cancellable);
+		if (cancellable.is_cancelled() || !result?.success || result.duration === undefined) return null;
+		const { duration } = result;
 
 		return Number.isFinite(duration) && duration >= 0 ? new MediaInfo(ext, size, duration) : null;
 	} catch (error) {

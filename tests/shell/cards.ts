@@ -561,6 +561,31 @@ async function testCards(extension: CopyousExtension) {
 		}
 	}
 
+	async function testMediaProbe() {
+		const probe = (uri: string, cancellable?: Gio.Cancellable) => extension.mediaProbe.probe(uri, cancellable);
+		const text = writeFile('probe.txt', 'not a video');
+		const cancellable = new Gio.Cancellable();
+		const requests = [probe(text), probe(text, cancellable), probe(`${text}.missing`)];
+		cancellable.cancel();
+		await waitFor(() => !!extension.mediaProbe['_process'], 'the worker did not start');
+
+		// A request during a run waits for that run
+		const worker = extension.mediaProbe['_process'];
+		const late = probe(text);
+		let running = true;
+		const results = Promise.all(requests).finally(() => (running = false));
+		while (running) {
+			assert(extension.mediaProbe['_process'] === worker, 'Two workers run at the same time');
+			// eslint-disable-next-line no-await-in-loop
+			await Scripting.sleep(1);
+		}
+		assertEqual(
+			[...(await results), await late].map((result) => result && [result.uri, result.success]),
+			[[text, false], null, [`${text}.missing`, false], [text, false]],
+			'Probe results',
+		);
+	}
+
 	await testFiles();
 	await testFileCards();
 	await testFileVisibility();
@@ -569,6 +594,7 @@ async function testCards(extension: CopyousExtension) {
 	await testHighlighting();
 	testHeaderLayout();
 	testLinkPreview();
+	await testMediaProbe();
 }
 
 export async function run() {
