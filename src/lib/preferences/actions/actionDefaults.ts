@@ -14,6 +14,7 @@ import {
 } from '../../common/actions.js';
 import { ItemType } from '../../common/constants.js';
 import { registerClass } from '../../common/gjs.js';
+import { getItemTypes } from './actionDialog.js';
 
 function validType(type: ItemType, types: ItemType[] | undefined | null): boolean {
 	if (types == null || types.length === 0) return true;
@@ -47,7 +48,7 @@ class ActionListItem extends GObject.Object {
 })
 class ActionDefault extends Adw.ComboRow {
 	constructor(
-		private type: ItemType,
+		readonly type: ItemType,
 		title: string,
 		actions: (Action | ActionSubmenu)[],
 		defaultValue: string | null = null,
@@ -98,14 +99,7 @@ class ActionDefault extends Adw.ComboRow {
 export class ActionDefaultsPage extends Adw.NavigationPage {
 	_defaults: Partial<Record<ItemType, string>>;
 
-	private readonly _textDefault: ActionDefault;
-	private readonly _codeDefault: ActionDefault;
-	private readonly _imageDefault: ActionDefault;
-	private readonly _fileDefault: ActionDefault;
-	private readonly _filesDefault: ActionDefault;
-	private readonly _linkDefault: ActionDefault;
-	private readonly _characterDefault: ActionDefault;
-	private readonly _colorDefault: ActionDefault;
+	private readonly _rows: ActionDefault[];
 
 	constructor(config: ActionConfig) {
 		super({
@@ -128,42 +122,17 @@ export class ActionDefaultsPage extends Adw.NavigationPage {
 		});
 		page.add(defaults);
 
-		this._textDefault = new ActionDefault(ItemType.Text, _('Text'), config.actions, config.defaults?.Text);
-		this.connectDefault(ItemType.Text, this._textDefault);
-		defaults.add(this._textDefault);
+		this._rows = getItemTypes().map(({ type, name }) => {
+			const row = new ActionDefault(type, name, config.actions, this._defaults[type]);
+			row.connect('notify::default-value', () => {
+				if (row.defaultValue) this._defaults[type] = row.defaultValue;
+				else delete this._defaults[type];
 
-		this._codeDefault = new ActionDefault(ItemType.Code, _('Code'), config.actions, config.defaults?.Code);
-		this.connectDefault(ItemType.Code, this._codeDefault);
-		defaults.add(this._codeDefault);
-
-		this._imageDefault = new ActionDefault(ItemType.Image, _('Image'), config.actions, config.defaults?.Image);
-		this.connectDefault(ItemType.Image, this._imageDefault);
-		defaults.add(this._imageDefault);
-
-		this._fileDefault = new ActionDefault(ItemType.File, _('File'), config.actions, config.defaults?.File);
-		this.connectDefault(ItemType.File, this._fileDefault);
-		defaults.add(this._fileDefault);
-
-		this._filesDefault = new ActionDefault(ItemType.Files, _('Files'), config.actions, config.defaults?.Files);
-		this.connectDefault(ItemType.Files, this._filesDefault);
-		defaults.add(this._filesDefault);
-
-		this._linkDefault = new ActionDefault(ItemType.Link, _('Link'), config.actions, config.defaults?.Link);
-		this.connectDefault(ItemType.Link, this._linkDefault);
-		defaults.add(this._linkDefault);
-
-		this._characterDefault = new ActionDefault(
-			ItemType.Character,
-			_('Character'),
-			config.actions,
-			config.defaults?.Character,
-		);
-		this.connectDefault(ItemType.Character, this._characterDefault);
-		defaults.add(this._characterDefault);
-
-		this._colorDefault = new ActionDefault(ItemType.Color, _('Color'), config.actions, config.defaults?.Color);
-		this.connectDefault(ItemType.Color, this._colorDefault);
-		defaults.add(this._colorDefault);
+				this.notify('defaults');
+			});
+			defaults.add(row);
+			return row;
+		});
 	}
 
 	get defaults() {
@@ -174,26 +143,6 @@ export class ActionDefaultsPage extends Adw.NavigationPage {
 		config.defaults ??= {};
 		this._defaults = config.defaults;
 
-		this._textDefault.update(config.actions, this._defaults?.Text);
-		this._codeDefault.update(config.actions, this._defaults?.Code);
-		this._imageDefault.update(config.actions, this._defaults?.Image);
-		this._fileDefault.update(config.actions, this._defaults?.File);
-		this._filesDefault.update(config.actions, this._defaults?.Files);
-		this._linkDefault.update(config.actions, this._defaults?.Link);
-		this._characterDefault.update(config.actions, this._defaults?.Character);
-		this._colorDefault.update(config.actions, this._defaults?.Color);
-	}
-
-	private connectDefault(type: ItemType, action: ActionDefault) {
-		action.connect('notify::default-value', () => {
-			const value = action.defaultValue;
-			if (value) {
-				this._defaults[type] = value;
-			} else {
-				delete this._defaults[type];
-			}
-
-			this.notify('defaults');
-		});
+		this._rows.forEach((row) => row.update(config.actions, this._defaults[row.type]));
 	}
 }

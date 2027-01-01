@@ -5,21 +5,27 @@ import Gtk from 'gi://Gtk';
 
 import { gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
-import {
-	Action,
-	ActionOutput,
-	ColorAction,
-	CommandAction,
-	QrCodeAction,
-	instanceofColorAction,
-	instanceofCommandAction,
-	instanceofQrCodeAction,
-} from '../../common/actions.js';
+import { Action, ActionOutput } from '../../common/actions.js';
 import { ColorSpace, ColorSpaces } from '../../common/color.js';
 import { ItemType } from '../../common/constants.js';
 import { registerClass } from '../../common/gjs.js';
 import { Icon } from '../../common/icons.js';
 import { ShortcutRow } from '../shortcuts/shortcutRow.js';
+
+/** The kinds of actions, in the order of the kind selector */
+const ActionKinds = ['command', 'color', 'qrcode'] as const;
+type ActionKind = (typeof ActionKinds)[number];
+
+export const getItemTypes = () => [
+	{ type: ItemType.Text, name: _('Text'), icon: Icon.Text, example: 'Lorem ipsum dolor sit amet' },
+	{ type: ItemType.Code, name: _('Code'), icon: Icon.Code, example: "console.log('Hello, World!')" },
+	{ type: ItemType.Image, name: _('Image'), icon: Icon.Image, example: 'file:///path/to/temp/image.png' },
+	{ type: ItemType.File, name: _('File'), icon: Icon.File, example: 'file:///path/to/file.txt' },
+	{ type: ItemType.Files, name: _('Files'), icon: Icon.Folder, example: 'file:///file1.txt\\nfile:///file2.txt' },
+	{ type: ItemType.Link, name: _('Link'), icon: Icon.Link, example: 'https://example.org' },
+	{ type: ItemType.Character, name: _('Character'), icon: Icon.Character, example: '🙂' },
+	{ type: ItemType.Color, name: _('Color'), icon: Icon.Color, example: '#FF0000' },
+];
 
 @registerClass({
 	Properties: {
@@ -64,22 +70,10 @@ export class TypesBox extends Gtk.Box {
 		this._all.visible = false;
 		this._typesBox.visible = true;
 		this._typesBox.remove_all();
-		if (types.includes(ItemType.Text))
-			this._typesBox.append(new Gtk.Image({ icon_name: Icon.Text, css_classes: ['dim-label'] }));
-		if (types.includes(ItemType.Code))
-			this._typesBox.append(new Gtk.Image({ icon_name: Icon.Code, css_classes: ['dim-label'] }));
-		if (types.includes(ItemType.Image))
-			this._typesBox.append(new Gtk.Image({ icon_name: Icon.Image, css_classes: ['dim-label'] }));
-		if (types.includes(ItemType.File))
-			this._typesBox.append(new Gtk.Image({ icon_name: Icon.File, css_classes: ['dim-label'] }));
-		if (types.includes(ItemType.Files))
-			this._typesBox.append(new Gtk.Image({ icon_name: Icon.Folder, css_classes: ['dim-label'] }));
-		if (types.includes(ItemType.Link))
-			this._typesBox.append(new Gtk.Image({ icon_name: Icon.Link, css_classes: ['dim-label'] }));
-		if (types.includes(ItemType.Character))
-			this._typesBox.append(new Gtk.Image({ icon_name: Icon.Character, css_classes: ['dim-label'] }));
-		if (types.includes(ItemType.Color))
-			this._typesBox.append(new Gtk.Image({ icon_name: Icon.Color, css_classes: ['dim-label'] }));
+		for (const { type, icon } of getItemTypes()) {
+			if (types.includes(type))
+				this._typesBox.append(new Gtk.Image({ icon_name: icon, css_classes: ['dim-label'] }));
+		}
 	}
 }
 
@@ -124,7 +118,7 @@ class SelectTypesRow extends Adw.ActionRow {
 	private _types: ItemType[] = [];
 
 	private readonly _popover: Gtk.Popover;
-	private _typeRows: Record<ItemType, TypeRow>;
+	private readonly _typeRows: TypeRow[];
 
 	constructor() {
 		super({
@@ -170,18 +164,8 @@ class SelectTypesRow extends Adw.ActionRow {
 		});
 
 		// Items
-		this._typeRows = {
-			[ItemType.Text]: new TypeRow(ItemType.Text, _('Text')),
-			[ItemType.Code]: new TypeRow(ItemType.Code, _('Code')),
-			[ItemType.Image]: new TypeRow(ItemType.Image, _('Image')),
-			[ItemType.File]: new TypeRow(ItemType.File, _('File')),
-			[ItemType.Files]: new TypeRow(ItemType.Files, _('Files')),
-			[ItemType.Link]: new TypeRow(ItemType.Link, _('Link')),
-			[ItemType.Character]: new TypeRow(ItemType.Character, _('Character')),
-			[ItemType.Color]: new TypeRow(ItemType.Color, _('Color')),
-		};
-
-		Object.values(this._typeRows).forEach((row) => list.append(row));
+		this._typeRows = getItemTypes().map(({ type, name }) => new TypeRow(type, name));
+		this._typeRows.forEach((row) => list.append(row));
 	}
 
 	get types() {
@@ -191,7 +175,7 @@ class SelectTypesRow extends Adw.ActionRow {
 	set types(types: ItemType[]) {
 		this._types = [...types];
 
-		for (const row of Object.values(this._typeRows)) {
+		for (const row of this._typeRows) {
 			row.selected = this._types.includes(row.type);
 		}
 
@@ -259,7 +243,7 @@ export class ActionDialog extends Adw.AlertDialog {
 			});
 			box.append(stack);
 
-			const forms = [new CommandActionForm(null), new ColorActionForm(null), new QrCodeActionForm(null)];
+			const forms = ActionKinds.map((kind) => new ActionForm(kind, null));
 			for (const form of forms) {
 				form.connect('notify::valid', this.updateResponse.bind(this));
 				stack.add_child(form);
@@ -276,12 +260,10 @@ export class ActionDialog extends Adw.AlertDialog {
 				this.updateResponse();
 			});
 		} else {
-			let form: ActionForm & Gtk.Widget;
-			if (instanceofCommandAction(action)) form = new CommandActionForm(action);
-			else if (instanceofColorAction(action)) form = new ColorActionForm(action);
-			else if (instanceofQrCodeAction(action)) form = new QrCodeActionForm(action);
-			else throw new Error('Unknown Action');
+			const kind = ActionKinds.find((k) => k === action.kind);
+			if (!kind) throw new Error('Unknown Action');
 
+			const form = new ActionForm(kind, action);
 			form.connect('notify::valid', this.updateResponse.bind(this));
 			box.append(form);
 
@@ -304,11 +286,6 @@ export class ActionDialog extends Adw.AlertDialog {
 	private updateResponse() {
 		this.set_response_enabled(this._suggestedId, this._activeForm.valid);
 	}
-}
-
-interface ActionForm {
-	get action(): Action | null;
-	get valid(): boolean;
 }
 
 @registerClass()
@@ -356,29 +333,10 @@ class RegexPopover extends Gtk.Popover {
 		grid.attach(new Gtk.Label({ label: _('Type'), xalign: 0, css_classes: ['heading'] }), 0, 0, 1, 1);
 		grid.attach(new Gtk.Label({ label: _('Example'), xalign: 0, css_classes: ['heading'] }), 1, 0, 1, 1);
 
-		grid.attach(new Gtk.Label({ label: _('Text'), xalign: 0 }), 0, 1, 1, 1);
-		grid.attach(new Gtk.Label({ label: 'Lorem ipsum dolor sit amet', xalign: 0 }), 1, 1, 1, 1);
-
-		grid.attach(new Gtk.Label({ label: _('Code'), xalign: 0 }), 0, 2, 1, 1);
-		grid.attach(new Gtk.Label({ label: "console.log('Hello, World!')", xalign: 0 }), 1, 2, 1, 1);
-
-		grid.attach(new Gtk.Label({ label: _('Image'), xalign: 0 }), 0, 3, 1, 1);
-		grid.attach(new Gtk.Label({ label: 'file:///path/to/temp/image.png', xalign: 0 }), 1, 3, 1, 1);
-
-		grid.attach(new Gtk.Label({ label: _('File'), xalign: 0 }), 0, 4, 1, 1);
-		grid.attach(new Gtk.Label({ label: 'file:///path/to/file.txt', xalign: 0 }), 1, 4, 1, 1);
-
-		grid.attach(new Gtk.Label({ label: _('Files'), xalign: 0 }), 0, 5, 1, 1);
-		grid.attach(new Gtk.Label({ label: 'file:///file1.txt\\nfile:///file2.txt', xalign: 0 }), 1, 5, 1, 1);
-
-		grid.attach(new Gtk.Label({ label: _('Link'), xalign: 0 }), 0, 6, 1, 1);
-		grid.attach(new Gtk.Label({ label: 'https://example.org', xalign: 0 }), 1, 6, 1, 1);
-
-		grid.attach(new Gtk.Label({ label: _('Character'), xalign: 0 }), 0, 7, 1, 1);
-		grid.attach(new Gtk.Label({ label: '🙂', xalign: 0 }), 1, 7, 1, 1);
-
-		grid.attach(new Gtk.Label({ label: _('Color'), xalign: 0 }), 0, 8, 1, 1);
-		grid.attach(new Gtk.Label({ label: '#FF0000', xalign: 0 }), 1, 8, 1, 1);
+		getItemTypes().forEach(({ name, example }, i) => {
+			grid.attach(new Gtk.Label({ label: name, xalign: 0 }), 0, i + 1, 1, 1);
+			grid.attach(new Gtk.Label({ label: example, xalign: 0 }), 1, i + 1, 1, 1);
+		});
 	}
 }
 
@@ -415,232 +373,101 @@ class CommandRow extends InfoRow {
 		valid: GObject.ParamSpec.boolean('valid', null, null, GObject.ParamFlags.READABLE, false),
 	},
 })
-class CommandActionForm extends Gtk.ListBox implements ActionForm {
-	private _action: CommandAction | null;
-
+class ActionForm extends Gtk.ListBox {
 	private readonly _nameRow: Adw.EntryRow;
 	private readonly _patternRow: PatternRow;
-	private readonly _typesRow: SelectTypesRow;
-	private readonly _commandRow: CommandRow;
-	private readonly _outputRow: Adw.ComboRow;
+	private readonly _typesRow: SelectTypesRow | null = null;
+	private readonly _commandRow: CommandRow | null = null;
+	private readonly _spaceRow: Adw.ComboRow | null = null;
+	private readonly _outputRow: Adw.ComboRow | null = null;
+	private readonly _outputs: ActionOutput[];
 	private readonly _shortcutRow: ShortcutRow;
 
-	constructor(action: CommandAction | null) {
+	constructor(
+		private readonly kind: ActionKind,
+		private readonly _action: (Action & { command?: string; space?: ColorSpace }) | null,
+	) {
 		super({
 			css_classes: ['boxed-list'],
 			selection_mode: Gtk.SelectionMode.NONE,
 		});
 
-		this._action = action;
-
-		this._nameRow = new Adw.EntryRow({ title: _('Name'), text: action?.name ?? '' });
+		this._nameRow = new Adw.EntryRow({ title: _('Name'), text: _action?.name ?? '' });
+		this._nameRow.connect('notify::text', () => this.notify('valid'));
 		this.append(this._nameRow);
 
-		this._patternRow = new PatternRow({ text: action?.pattern ?? '' });
+		this._patternRow = new PatternRow({ text: _action?.pattern ?? '' });
 		this.append(this._patternRow);
 
-		this._typesRow = new SelectTypesRow();
-		this._typesRow.types = action?.types ?? [];
-		this.append(this._typesRow);
+		if (kind !== 'color') {
+			this._typesRow = new SelectTypesRow();
+			this._typesRow.types = _action?.types ?? [];
+			this.append(this._typesRow);
+		}
 
-		this._commandRow = new CommandRow({ text: action?.command ?? '' });
-		this.append(this._commandRow);
+		if (kind === 'command') {
+			this._commandRow = new CommandRow({ text: _action?.command ?? '' });
+			this._commandRow.connect('notify::text', () => this.notify('valid'));
+			this.append(this._commandRow);
+		}
 
-		const selected =
-			action === null
-				? 0
-				: [ActionOutput.Ignore, ActionOutput.Copy, ActionOutput.Paste].indexOf(action.output ?? '');
-		this._outputRow = new Adw.ComboRow({
-			title: _('Output'),
-			subtitle: _('Select how to handle the output'),
-			model: Gtk.StringList.new([_('Ignore'), _('Copy'), _('Paste')]),
-			selected,
-		});
-		this.append(this._outputRow);
+		if (kind === 'color') {
+			this._spaceRow = new Adw.ComboRow({
+				title: _('Color Space'),
+				subtitle: _('Select which color space to convert to'),
+				model: Gtk.StringList.new([
+					_('Rgb'),
+					_('Hex'),
+					_('Hsl'),
+					_('Hwb'),
+					_('Linear Rgb'),
+					_('Xyz'),
+					_('Lab'),
+					_('Lch'),
+					_('Oklab'),
+					_('Oklch'),
+				]),
+				selected: _action?.space ? ColorSpaces.indexOf(_action.space) : 0,
+			});
+			this.append(this._spaceRow);
+		}
 
-		this._shortcutRow = new ShortcutRow(_('Shortcut'), action?.shortcut?.join(' '), true);
+		// The result of a color action cannot be ignored, and a QR code has no output
+		const first = kind === 'color' ? 1 : 0;
+		this._outputs = [ActionOutput.Ignore, ActionOutput.Copy, ActionOutput.Paste].slice(first);
+		if (kind !== 'qrcode') {
+			this._outputRow = new Adw.ComboRow({
+				title: _('Output'),
+				subtitle: _('Select how to handle the output'),
+				model: Gtk.StringList.new([_('Ignore'), _('Copy'), _('Paste')].slice(first)),
+				selected: _action ? this._outputs.indexOf(_action.output) : 0,
+			});
+			this.append(this._outputRow);
+		}
+
+		this._shortcutRow = new ShortcutRow(_('Shortcut'), _action?.shortcut?.join(' '), true);
 		this.append(this._shortcutRow);
-
-		// Connect signals
-		this._nameRow.connect('notify::text', () => this.notify('valid'));
-		this._commandRow.connect('notify::text', () => this.notify('valid'));
 	}
 
-	get action() {
-		this._action ??= {
-			kind: 'command',
-			id: GLib.uuid_string_random(),
-			name: '',
-			pattern: null,
-			types: null,
-			command: '',
-			output: ActionOutput.Ignore,
-			shortcut: [],
-		};
+	get action(): Action {
+		const types = this._typesRow ? this._typesRow.types : (this._action?.types ?? [ItemType.Color]);
 
-		this._action.name = this._nameRow.text;
-		this._action.pattern = this._patternRow.text.length ? this._patternRow.text : null;
-		this._action.types = this._typesRow.types.length ? this._typesRow.types : null;
-		this._action.command = this._commandRow.text;
-		this._action.output = [ActionOutput.Ignore, ActionOutput.Copy, ActionOutput.Paste][this._outputRow.selected]!;
-		this._action.shortcut = this._shortcutRow.shortcuts;
-
-		return this._action;
+		// The row in the list keeps the action that is edited, so this must change the same object
+		return Object.assign(this._action ?? {}, {
+			kind: this.kind,
+			id: this._action?.id ?? GLib.uuid_string_random(),
+			name: this._nameRow.text,
+			pattern: this._patternRow.text || null,
+			types: types.length ? types : null,
+			...(this._commandRow && { command: this._commandRow.text }),
+			...(this._spaceRow && { space: ColorSpaces[this._spaceRow.selected] ?? ColorSpace.Rgb }),
+			output: this._outputs[this._outputRow?.selected ?? 0]!,
+			shortcut: this._shortcutRow.shortcuts,
+		});
 	}
 
 	get valid() {
-		return this._nameRow.text.trim().length !== 0 && this._commandRow.text.length !== 0;
-	}
-}
-
-@registerClass({
-	Properties: {
-		valid: GObject.ParamSpec.boolean('valid', null, null, GObject.ParamFlags.READABLE, false),
-	},
-})
-class ColorActionForm extends Gtk.ListBox implements ActionForm {
-	private _action: ColorAction | null;
-
-	private readonly _nameRow: Adw.EntryRow;
-	private readonly _patternRow: PatternRow;
-	private readonly _spaceRow: Adw.ComboRow;
-	private readonly _outputRow: Adw.ComboRow;
-	private readonly _shortcutRow: ShortcutRow;
-
-	constructor(action: ColorAction | null) {
-		super({
-			css_classes: ['boxed-list'],
-			selection_mode: Gtk.SelectionMode.NONE,
-		});
-
-		this._action = action;
-
-		this._nameRow = new Adw.EntryRow({ title: _('Name'), text: action?.name ?? '' });
-		this.append(this._nameRow);
-
-		this._patternRow = new PatternRow({ text: action?.pattern ?? '' });
-		this.append(this._patternRow);
-
-		this._spaceRow = new Adw.ComboRow({
-			title: _('Color Space'),
-			subtitle: _('Select which color space to convert to'),
-			model: Gtk.StringList.new([
-				_('Rgb'),
-				_('Hex'),
-				_('Hsl'),
-				_('Hwb'),
-				_('Linear Rgb'),
-				_('Xyz'),
-				_('Lab'),
-				_('Lch'),
-				_('Oklab'),
-				_('Oklch'),
-			]),
-			selected: action === null ? 0 : ColorSpaces.indexOf(action.space),
-		});
-		this.append(this._spaceRow);
-
-		const selected = action === null ? 0 : [ActionOutput.Copy, ActionOutput.Paste].indexOf(action.output ?? '');
-		this._outputRow = new Adw.ComboRow({
-			title: _('Output'),
-			subtitle: _('Select how to handle the output'),
-			model: Gtk.StringList.new([_('Copy'), _('Paste')]),
-			selected,
-		});
-		this.append(this._outputRow);
-
-		this._shortcutRow = new ShortcutRow(_('Shortcut'), action?.shortcut?.join(' '), true);
-		this.append(this._shortcutRow);
-
-		// Connect signals
-		this._nameRow.connect('notify::text', () => this.notify('valid'));
-	}
-
-	get action() {
-		this._action ??= {
-			kind: 'color',
-			id: GLib.uuid_string_random(),
-			name: '',
-			pattern: null,
-			types: [ItemType.Color],
-			space: ColorSpace.Rgb,
-			output: ActionOutput.Copy,
-			shortcut: [],
-		};
-
-		this._action.name = this._nameRow.text;
-		this._action.pattern = this._patternRow.text.length ? this._patternRow.text : null;
-		this._action.space = ColorSpaces[this._spaceRow.selected] ?? ColorSpace.Rgb;
-		this._action.output = ([ActionOutput.Copy, ActionOutput.Paste] as const)[this._outputRow.selected]!;
-		this._action.shortcut = this._shortcutRow.shortcuts;
-
-		return this._action;
-	}
-
-	get valid() {
-		return this._nameRow.text.trim().length !== 0;
-	}
-}
-
-@registerClass({
-	Properties: {
-		valid: GObject.ParamSpec.boolean('valid', null, null, GObject.ParamFlags.READABLE, false),
-	},
-})
-class QrCodeActionForm extends Gtk.ListBox implements ActionForm {
-	private _action: QrCodeAction | null;
-
-	private readonly _nameRow: Adw.EntryRow;
-	private readonly _patternRow: PatternRow;
-	private readonly _typesRow: SelectTypesRow;
-	private readonly _shortcutRow: ShortcutRow;
-
-	constructor(action: QrCodeAction | null) {
-		super({
-			css_classes: ['boxed-list'],
-			selection_mode: Gtk.SelectionMode.NONE,
-		});
-
-		this._action = action;
-
-		this._nameRow = new Adw.EntryRow({ title: _('Name'), text: action?.name ?? '' });
-		this.append(this._nameRow);
-
-		this._patternRow = new PatternRow({ text: action?.pattern ?? '' });
-		this.append(this._patternRow);
-
-		this._typesRow = new SelectTypesRow();
-		this._typesRow.types = action?.types ?? [];
-		this.append(this._typesRow);
-
-		this._shortcutRow = new ShortcutRow(_('Shortcut'), action?.shortcut?.join(' '), true);
-		this.append(this._shortcutRow);
-
-		// Connect signals
-		this._nameRow.connect('notify::text', () => this.notify('valid'));
-	}
-
-	get action() {
-		this._action ??= {
-			kind: 'qrcode',
-			id: GLib.uuid_string_random(),
-			name: '',
-			pattern: null,
-			types: null,
-			output: ActionOutput.Ignore,
-			shortcut: [],
-		};
-
-		this._action.name = this._nameRow.text;
-		this._action.pattern = this._patternRow.text.length ? this._patternRow.text : null;
-		this._action.types = this._typesRow.types.length ? this._typesRow.types : null;
-		this._action.shortcut = this._shortcutRow.shortcuts;
-
-		return this._action;
-	}
-
-	get valid() {
-		return this._nameRow.text.trim().length !== 0;
+		return this._nameRow.text.trim().length !== 0 && this._commandRow?.text !== '';
 	}
 }
 
