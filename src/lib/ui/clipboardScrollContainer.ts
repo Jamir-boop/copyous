@@ -7,7 +7,6 @@ import { registerClass } from '../common/gjs.js';
 import {
 	get_first_visible_child,
 	get_last_visible_child,
-	get_n_visible_children,
 	get_next_visible_sibling,
 	get_previous_visible_sibling,
 } from '../misc/actor.js';
@@ -42,6 +41,10 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 	private _lastFocus: Clutter.Actor | null = null;
 	private _lastQuery: SearchQuery | null = null;
 
+	// The styled children, since styling a child again restyles and relayouts it
+	private _firstCard: St.Widget | null = null;
+	private _lastCard: St.Widget | null = null;
+
 	// Reading the allocations of all cards in every frame of a scroll animation is slow
 	private _extents: CardExtent[] = [];
 	private _viewportChanged: boolean = false;
@@ -63,8 +66,10 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 	}
 
 	private updateVisible() {
+		// The status item is always the last child
 		const showsStatus = this._statusItem.get_parent() !== null;
-		if (get_n_visible_children(this) === Number(showsStatus)) {
+		const first = get_first_visible_child(this);
+		if (first === null || first === this._statusItem) {
 			if (!showsStatus) this.add_child(this._statusItem);
 			this.x_align = Clutter.ActorAlign.CENTER;
 			this.x_expand = true;
@@ -195,10 +200,6 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 		});
 	}
 
-	// Only the first and the last visible card are styled, and every change restyles and relayouts the card
-	private _firstCard: St.Widget | null = null;
-	private _lastCard: St.Widget | null = null;
-
 	private updatePseudoclasses(): void {
 		const first = get_first_visible_child(this) as St.Widget | null;
 		const last = get_last_visible_child(this) as St.Widget | null;
@@ -301,20 +302,21 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 	}
 
 	private insertOrMoveItem(item: ClipboardItem, search: boolean = true): void {
-		if (item.get_parent() === this) this.remove_child(item);
+		// Move the item after the others, which are sorted, and then to its place between them
+		const others =
+			this.get_n_children() - Number(this._statusItem.get_parent() === this) - Number(item.get_parent() === this);
+		if (item.get_parent() === this) this.set_child_at_index(item, others);
+		else this.insert_child_at_index(item, others);
 
-		let i = 0;
-		for (const c of this.get_children()) {
-			if (c instanceof ClipboardItem && c.entry.datetime.compare(item.entry.datetime) <= 0) {
-				this.insert_child_at_index(item, i);
-				break;
-			}
-			i++;
+		let low = 0;
+		let high = others;
+		while (low < high) {
+			const middle = (low + high) >> 1;
+			const other = this.get_child_at_index(middle) as ClipboardItem;
+			if (other.entry.datetime.compare(item.entry.datetime) <= 0) high = middle;
+			else low = middle + 1;
 		}
-
-		if (i === this.get_n_children()) {
-			this.add_child(item);
-		}
+		if (low < others) this.set_child_at_index(item, low);
 
 		if (search && this._lastQuery) {
 			this.updateSearch(item);

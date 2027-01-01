@@ -364,6 +364,47 @@ async function testDialog(extension: CopyousExtension) {
 		await close();
 	}
 
+	async function testOrder() {
+		const status = container['_statusItem'];
+		dialog.clearEntries();
+		await open();
+		for (let step = 0, random = 1; step < 300; step++) {
+			random = (random * 48271) % 2147483647;
+			const choice = random >> 8;
+			const datetime = now.add_seconds(choice % 50)!;
+			const card = allCards()[choice % Math.max(1, allCards().length)];
+			if (step % 5 === 4 && card) {
+				card.entry.emit('delete');
+			} else if (step % 5 === 3 && card) {
+				if (card.visible) card.grab_key_focus();
+				card.entry.datetime = datetime;
+				assert(!card.visible || card.has_key_focus(), `Step ${step}: the moved card lost the focus`);
+			} else if (step % 20 === 10) {
+				searchEntry.text = ['', NEEDLE, 'nothing'][choice % 3]!;
+			} else {
+				const entry = createEntry(step, step % 2 ? NEEDLE : 'Other');
+				entry.datetime = datetime;
+				dialog.addEntry(entry);
+			}
+
+			const times = allCards().map(({ entry }) => entry.datetime.to_unix());
+			assert(
+				times.every((time, i) => i === 0 || times[i - 1]! >= time),
+				`Step ${step}: the cards are not sorted, ${times.join()}`,
+			);
+			const shown = cards();
+			for (const child of allCards()) {
+				assert(
+					child.has_style_pseudo_class('first-child') === (child === shown[0]) &&
+						child.has_style_pseudo_class('last-child') === (child === shown.at(-1)),
+					`Step ${step}: ${name(child)} has the style of another position`,
+				);
+			}
+			assert((status.get_parent() === container) === (shown.length === 0), `Step ${step}: wrong status`);
+		}
+		await close();
+	}
+
 	async function testShift() {
 		const manager = extension.shortcutsManager!;
 		const keyboard = Clutter.get_default_backend()
@@ -588,6 +629,7 @@ async function testDialog(extension: CopyousExtension) {
 		testHighlighting();
 		await testStatus();
 		await testFilters();
+		await testOrder();
 		await testShift();
 		await testWheel();
 		await testDeletedCards();
