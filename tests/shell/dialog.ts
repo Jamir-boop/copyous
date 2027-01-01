@@ -270,6 +270,13 @@ async function testDialog(extension: CopyousExtension) {
 		assert(cards().length === ENTRY_COUNT, `${layout}: closing did not reset the search`);
 		await open();
 
+		// Closing also resets the filters
+		searchEntry.tag = 'red';
+		searchEntry.type = 'Code';
+		await close();
+		assert(searchEntry.tag === null && searchEntry.type === null, `${layout}: closing did not reset the filters`);
+		await open();
+
 		// Add and remove
 		adjustment.value = 0;
 		const added = createEntry(-1, 'Added');
@@ -558,12 +565,20 @@ async function testDisable({ uuid }: CopyousExtension) {
 			await Scripting.sleep(300);
 		}
 
+		// A closed dialog resets the search, but a destroyed one has nothing left to reset
+		const { searchEntry } = dialog['_header'];
+		let resets = 0;
+		searchEntry.connect('destroy', () =>
+			Object.defineProperty(searchEntry, 'tag', { set: () => resets++, configurable: true }),
+		);
+
 		let destroyed = false;
 		dialog['_scrollView']['_scrollContainer']['_statusItem'].connect('destroy', () => (destroyed = true));
 		await setEnabled(false);
 		const leaked = uiGroup.get_n_children() - count;
 		assert(leaked === 0, `Disabling the extension (${state}) left ${leaked} actors in the ui group`);
 		assert(destroyed, `Disabling the extension (${state}) did not destroy the status item`);
+		assert(resets === 0, `Disabling the extension (${state}) reset the search of the destroyed dialog`);
 		/* eslint-enable no-await-in-loop */
 	}
 	await setEnabled(true);

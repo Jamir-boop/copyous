@@ -413,9 +413,6 @@ export class ClipboardDialog extends Clutter.Actor {
 		this.dropPendingEntries();
 		this._clipboardItemMenu.destroy();
 
-		// The search entry resets the search when it is unmapped, which is not possible while it is destroyed
-		this.hide();
-
 		super.destroy();
 	}
 

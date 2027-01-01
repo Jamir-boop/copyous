@@ -634,6 +634,9 @@ export class SearchEntry extends St.Entry {
 	override vfunc_unmap(): void {
 		super.vfunc_unmap();
 
+		// A destroyed entry is unmapped after its children are destroyed
+		if (this.get_n_children() === 0) return;
+
 		if (!this.ext.settings.get_boolean('remember-search')) {
 			this._searchSuspended = true;
 			this.text = '';
