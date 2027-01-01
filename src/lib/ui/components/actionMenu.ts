@@ -144,6 +144,9 @@ export class ActionPopupMenuSection extends PopupMenu.PopupMenuSection<ActionPop
 	private async updateActions(save: boolean = false) {
 		this._config = await loadConfig(this.ext, save);
 
+		// The menu can be destroyed while loading
+		if (this._monitor.is_cancelled()) return;
+
 		this._menuActions.forEach((a) => a.destroy());
 		this._menuActions = this._config.actions
 			.map((a) => {

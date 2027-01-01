@@ -406,14 +406,13 @@ export class ClipboardDialog extends Clutter.Actor {
 
 		// Update initial search for when exclude-pinned or exclude-tagged is enabled
 		this._scrollView.search(this._header.searchEntry.searchQuery);
-	}
 
-	override destroy() {
-		this.cancelWarmUp();
-		this.dropPendingEntries();
-		this._clipboardItemMenu.destroy();
-
-		super.destroy();
+		// The destroy method is not called when a parent is destroyed, which happens at logout
+		this.connect('destroy', () => {
+			this.cancelWarmUp();
+			this.dropPendingEntries();
+			this._clipboardItemMenu.destroy();
+		});
 	}
 
 	get opened(): boolean {

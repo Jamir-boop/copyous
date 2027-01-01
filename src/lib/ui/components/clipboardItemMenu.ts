@@ -115,8 +115,9 @@ export class ClipboardItemMenu extends PopupMenu.PopupMenu<ActionPopupMenuSectio
 		);
 
 		// Add to ui
-		Main.layoutManager.uiGroup.add_child(this.actor);
+		// Hidden first, or the next frame lays out the menu even if it is destroyed before that frame
 		this.actor.hide();
+		Main.layoutManager.uiGroup.add_child(this.actor);
 
 		this.actor.connect('captured-event', (_actor, event: Clutter.Event) => {
 			if (event.type() === Clutter.EventType.KEY_PRESS) {
