@@ -211,7 +211,7 @@ export class ShortcutRow extends Adw.ActionRow {
 	constructor(title: string, shortcut?: string, canEdit: boolean = false) {
 		super({ title });
 
-		this._shortcuts = shortcut?.split(' ') ?? [];
+		this._shortcuts = (shortcut?.split(' ') ?? []).filter((part) => part !== '');
 
 		this._shortcutLabel = new ShortcutLabel({
 			valign: Gtk.Align.CENTER,
