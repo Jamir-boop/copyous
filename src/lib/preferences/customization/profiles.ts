@@ -40,6 +40,7 @@ abstract class Profile {
 	private _invalidValues: Set<string> = new Set();
 
 	private _signals: (() => void)[] = [];
+	private _children: Gio.Settings[] = [];
 
 	constructor(prefs: Preferences) {
 		this._settings = prefs.getSettings();
@@ -92,6 +93,7 @@ abstract class Profile {
 		for (const [key, valueOrChild] of Object.entries(this._values)) {
 			if (typeof valueOrChild === 'object' && !Array.isArray(valueOrChild)) {
 				const child = this._settings.get_child(key);
+				this._children.push(child); // keeps the child settings alive after garbage collection
 				for (const [subkey, value] of Object.entries(valueOrChild as object)) {
 					this.checkSetting(key as ChildKey, subkey, value);
 					child.connect(`changed::${subkey}`, () => this.checkSetting(key as ChildKey, subkey, value));
