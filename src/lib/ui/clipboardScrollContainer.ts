@@ -53,18 +53,15 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 	}
 
 	private updateVisible() {
-		const n = get_n_visible_children(this);
-		if (n === 0) {
-			this.add_child(this._statusItem);
+		const showsStatus = this._statusItem.get_parent() !== null;
+		if (get_n_visible_children(this) === Number(showsStatus)) {
+			if (!showsStatus) this.add_child(this._statusItem);
 			this.x_align = Clutter.ActorAlign.CENTER;
 			this.x_expand = true;
 
-			if (this.get_n_children() === 1) {
-				this._statusItem.state = State.Empty;
-			} else {
-				this._statusItem.state = State.NoResults;
-			}
-		} else if (n >= 2 && this._statusItem.get_parent() !== null) {
+			// Without cards, the status item is the only child
+			this._statusItem.state = this.get_n_children() === 1 ? State.Empty : State.NoResults;
+		} else if (showsStatus) {
 			this.remove_child(this._statusItem);
 			this.x_align = Clutter.ActorAlign.START;
 			this.x_expand = false;

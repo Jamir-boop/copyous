@@ -291,6 +291,30 @@ async function testDialog(extension: CopyousExtension) {
 		await close();
 	}
 
+	async function testStatus() {
+		const status = container['_statusItem'];
+		const expectStatus = (state: number | null, name_: string) => {
+			assert(
+				(status.get_parent() === container) === (state !== null),
+				`${name_}: wrong visibility of the status`,
+			);
+			assert(state === null || status.state === state, `${name_}: the status is ${status.state}, not ${state}`);
+		};
+
+		dialog.clearEntries();
+		expectStatus(0 /* empty */, 'Without entries');
+		await open();
+		searchEntry.text = NEEDLE;
+		expectStatus(0 /* empty */, 'Search without entries');
+		dialog.addEntry(createEntry(1, 'Other'));
+		expectStatus(1 /* no results */, 'Added an entry that does not match');
+		dialog.clearEntries();
+		expectStatus(0 /* empty */, 'Cleared while searching');
+		dialog.addEntry(createEntry(1, NEEDLE));
+		expectStatus(null, 'Added an entry that matches');
+		await close();
+	}
+
 	const getCodeLabel = (card: ClipboardItem) => (card as CodeItem)['_code'];
 
 	function testHighlighting() {
@@ -422,6 +446,7 @@ async function testDialog(extension: CopyousExtension) {
 		settings.set_enum('clipboard-orientation', Clutter.Orientation.VERTICAL);
 		settings.set_int('clipboard-size', 700);
 		testHighlighting();
+		await testStatus();
 		await testDeletedCards();
 		await testLayout('Vertical');
 
