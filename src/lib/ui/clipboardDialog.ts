@@ -1023,7 +1023,7 @@ export class ClipboardDialog extends Clutter.Actor {
 			}
 		}
 
-		return super.vfunc_key_press_event(event);
+		return Clutter.EVENT_PROPAGATE;
 	}
 
 	override vfunc_button_press_event(event: Clutter.Event): boolean {

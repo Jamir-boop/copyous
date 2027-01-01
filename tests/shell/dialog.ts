@@ -392,6 +392,15 @@ async function testDialog(extension: CopyousExtension) {
 
 		let changes = 0;
 		const id = manager.connect('notify::shift', () => changes++);
+		let keyError: unknown = null;
+		const keyId = dialog.connect('key-press-event', (_dialog, event) => {
+			try {
+				return dialog.vfunc_key_press_event(event);
+			} catch (error) {
+				keyError = error;
+				return Clutter.EVENT_PROPAGATE;
+			}
+		});
 
 		await open();
 		await settle('Shift');
@@ -414,6 +423,8 @@ async function testDialog(extension: CopyousExtension) {
 		expectButtons('0,0,1', 'Closed with shift');
 		await press(Clutter.KEY_Shift_L, false);
 
+		assert(keyError === null, `The dialog failed to handle a key: ${String(keyError)}`);
+		dialog.disconnect(keyId);
 		manager.disconnect(id);
 		settings.set_enum('header-controls-visibility', visibility);
 	}
