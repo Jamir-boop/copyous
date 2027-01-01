@@ -162,11 +162,10 @@ class SelectTypesRow extends Adw.ActionRow {
 		const list = new Gtk.ListBox();
 		scrolledWindow.child = list;
 		list.connect('row-activated', (_list, row: TypeRow) => {
-			if (row.toggle()) {
-				this._types.push(row.type);
-			} else {
-				this._types = this._types.filter((type) => type !== row.type);
-			}
+			const types = new Set(this._types);
+			if (row.toggle()) types.add(row.type);
+			else types.delete(row.type);
+			this._types = [...types];
 			this.notify('types');
 		});
 
@@ -190,16 +189,11 @@ class SelectTypesRow extends Adw.ActionRow {
 	}
 
 	set types(types: ItemType[]) {
-		this._types = types;
+		this._types = [...types];
 
-		if (this._types.includes(ItemType.Text)) this._typeRows[ItemType.Text].selected = true;
-		if (this._types.includes(ItemType.Code)) this._typeRows[ItemType.Code].selected = true;
-		if (this._types.includes(ItemType.Image)) this._typeRows[ItemType.Image].selected = true;
-		if (this._types.includes(ItemType.File)) this._typeRows[ItemType.File].selected = true;
-		if (this._types.includes(ItemType.Files)) this._typeRows[ItemType.Files].selected = true;
-		if (this._types.includes(ItemType.Link)) this._typeRows[ItemType.Link].selected = true;
-		if (this._types.includes(ItemType.Character)) this._typeRows[ItemType.Character].selected = true;
-		if (this._types.includes(ItemType.Color)) this._typeRows[ItemType.Color].selected = true;
+		for (const row of Object.values(this._typeRows)) {
+			row.selected = this._types.includes(row.type);
+		}
 
 		this.notify('types');
 	}
@@ -279,6 +273,7 @@ export class ActionDialog extends Adw.AlertDialog {
 
 				stack.set_visible_child(form);
 				this._activeForm = form;
+				this.updateResponse();
 			});
 		} else {
 			let form: ActionForm & Gtk.Widget;

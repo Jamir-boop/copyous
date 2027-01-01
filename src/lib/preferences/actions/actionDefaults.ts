@@ -65,7 +65,6 @@ class ActionDefault extends Adw.ComboRow {
 	}
 
 	update(actions: (Action | ActionSubmenu)[], id: string | null = null) {
-		id ??= this.defaultValue;
 		let selected = 0;
 
 		const list = new Gio.ListStore({ item_type: ActionListItem.$gtype });
@@ -171,8 +170,9 @@ export class ActionDefaultsPage extends Adw.NavigationPage {
 		return this._defaults;
 	}
 
-	setDefaults(config: ActionConfig) {
-		this._defaults = config.defaults ?? {};
+	update(config: ActionConfig) {
+		config.defaults ??= {};
+		this._defaults = config.defaults;
 
 		this._textDefault.update(config.actions, this._defaults?.Text);
 		this._codeDefault.update(config.actions, this._defaults?.Code);
@@ -182,17 +182,6 @@ export class ActionDefaultsPage extends Adw.NavigationPage {
 		this._linkDefault.update(config.actions, this._defaults?.Link);
 		this._characterDefault.update(config.actions, this._defaults?.Character);
 		this._colorDefault.update(config.actions, this._defaults?.Color);
-	}
-
-	update(config: ActionConfig) {
-		this._textDefault.update(config.actions);
-		this._codeDefault.update(config.actions);
-		this._imageDefault.update(config.actions);
-		this._fileDefault.update(config.actions);
-		this._filesDefault.update(config.actions);
-		this._linkDefault.update(config.actions);
-		this._characterDefault.update(config.actions);
-		this._colorDefault.update(config.actions);
 	}
 
 	private connectDefault(type: ItemType, action: ActionDefault) {

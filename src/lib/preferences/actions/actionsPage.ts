@@ -4,12 +4,35 @@ import Gtk from 'gi://Gtk';
 import { gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 import Preferences from '../../../prefs.js';
-import { ActionConfig, countDifference, defaultConfig, mergeConfig, saveConfig } from '../../common/actions.js';
+import {
+	Action,
+	ActionConfig,
+	ActionSubmenu,
+	countDifference,
+	defaultConfig,
+	instanceofAction,
+	instanceofActionSubmenu,
+	mergeConfig,
+	saveConfig,
+} from '../../common/actions.js';
 import { registerClass } from '../../common/gjs.js';
 import { Icon } from '../../common/icons.js';
 import { confirmAction } from '../utils.js';
 import { ActionDefaultsPage } from './actionDefaults.js';
 import { ActionsGroup } from './actionsGroup.js';
+
+/** Users can edit actions.json, so leave out everything that is not an action or a submenu with actions */
+function validActions(entries: unknown): (Action | ActionSubmenu)[] {
+	if (!Array.isArray(entries)) return [];
+
+	return entries
+		.filter((entry): entry is object => typeof entry === 'object' && entry !== null)
+		.flatMap((entry) => {
+			if (instanceofAction(entry)) return entry;
+			if (!instanceofActionSubmenu(entry) || !Array.isArray(entry.actions)) return [];
+			return { ...entry, actions: validActions(entry.actions).filter((action) => instanceofAction(action)) };
+		});
+}
 
 @registerClass()
 export class ActionsPage extends Adw.PreferencesPage {
@@ -30,7 +53,7 @@ export class ActionsPage extends Adw.PreferencesPage {
 			icon_name: Icon.Action,
 		});
 
-		this._config = config;
+		this._config = { ...config, actions: validActions(config.actions) };
 
 		this._actionsGroup = new ActionsGroup(window, this._config.actions);
 		this.add(this._actionsGroup);
@@ -100,7 +123,7 @@ export class ActionsPage extends Adw.PreferencesPage {
 		this.updateRestoreButton();
 
 		this._actionsGroup.actions = this._config.actions;
-		this._defaultsPage.setDefaults(this._config);
+		this._defaultsPage.update(this._config);
 	}
 
 	private async reset() {
@@ -117,7 +140,7 @@ export class ActionsPage extends Adw.PreferencesPage {
 		this.updateRestoreButton();
 
 		this._actionsGroup.actions = this._config.actions;
-		this._defaultsPage.setDefaults(this._config);
+		this._defaultsPage.update(this._config);
 	}
 
 	private updateRestoreButton() {

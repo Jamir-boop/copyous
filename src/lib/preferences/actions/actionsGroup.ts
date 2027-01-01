@@ -8,13 +8,7 @@ import Pango from 'gi://Pango';
 
 import { gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
-import {
-	type Action,
-	type ActionSubmenu,
-	instanceofAction,
-	instanceofActionSubmenu,
-	instanceofCommandAction,
-} from '../../common/actions.js';
+import { type Action, type ActionSubmenu, instanceofAction, instanceofCommandAction } from '../../common/actions.js';
 import { JsObjectWrapper, registerClass } from '../../common/gjs.js';
 import { Icon } from '../../common/icons.js';
 import { NestedListBox, confirmAction } from '../utils.js';
@@ -498,7 +492,7 @@ export class ActionsGroup extends Adw.PreferencesGroup {
 	) {
 		super({ title: _('Actions') });
 
-		this._actions = actions.filter((a) => instanceofAction(a) || instanceofActionSubmenu(a));
+		this._actions = actions;
 
 		// List
 		this._listbox = new Gtk.ListBox({
@@ -568,9 +562,7 @@ export class ActionsGroup extends Adw.PreferencesGroup {
 	private createRow(action: JsObjectWrapper<Action | ActionSubmenu>): ActionRow | ActionSubmenuRow {
 		const row = instanceofAction(action.jsobject)
 			? new ActionRow(this.window, action.jsobject)
-			: instanceofActionSubmenu(action.jsobject)
-				? new ActionSubmenuRow(this.window, action.jsobject)
-				: null!;
+			: new ActionSubmenuRow(this.window, action.jsobject);
 
 		if (row instanceof ActionRow) {
 			row.connect('notify::action', this.updateActions.bind(this));
