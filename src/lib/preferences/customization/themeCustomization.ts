@@ -56,8 +56,12 @@ function bind_color(settings: ThemeSettings, key: keyof typeof DefaultColors, ta
 		settings.set_string(key, color === DefaultColors[key][colorScheme] ? '' : color);
 	}
 
+	function schemeChanged() {
+		if (settings.get_string(key)) setColor();
+	}
+
 	setColor();
-	settings.connect('changed::custom-color-scheme', setColor);
+	settings.connect('changed::custom-color-scheme', schemeChanged);
 	settings.connect(`changed::${key}`, setColor);
 	target.connect('notify::color', getColor);
 }
