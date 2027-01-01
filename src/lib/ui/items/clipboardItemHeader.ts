@@ -233,7 +233,8 @@ export class ClipboardItemHeader extends St.BoxLayout {
 
 	set forceDelete(forceDelete) {
 		this._forceDelete = forceDelete;
-		this.updateHeaderControls();
+		// Only a protected pinned or tagged card hides its delete button, so the others do not change
+		if ((this._protectPinned && this.pinned) || (this._protectTagged && this.tag)) this.updateHeaderControls();
 		this.notify('force-delete');
 	}
 
