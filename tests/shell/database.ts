@@ -12,6 +12,7 @@ import { UUID, waitFor, waitForExtensionState } from './performance.js';
 export const METRICS = {};
 
 const TEXT = 'Text' as ItemType;
+const IMAGE = 'Image' as ItemType;
 
 const temporaryDirectories: string[] = [];
 
@@ -429,6 +430,166 @@ async function testJsonRestart(extension: CopyousExtension) {
 	}
 }
 
+/** Pinned and tagged entries move to the new database, and a plain entry does not */
+async function testSwitchKeepsPinned(extension: CopyousExtension) {
+	const settings = extension.settings;
+	const tracker = () => extension['entryTracker'];
+	const runId = GLib.uuid_string_random();
+	const directory = GLib.dir_make_tmp('copyous-database-switch-XXXXXX')!;
+	const backend = settings.get_enum('database-backend');
+	const location = settings.get_string('database-location');
+	const history = settings.get_enum('clipboard-history');
+	const time = settings.get_int('history-time');
+	const metadata = { language: { id: 'py', name: 'Python' } };
+	const pinnedAt = GLib.DateTime.new_from_iso8601('2020-01-02T03:04:05Z', GLib.TimeZone.new_utc())!;
+	const taggedAt = GLib.DateTime.new_from_iso8601('2020-01-02T03:04:06Z', GLib.TimeZone.new_utc())!;
+	const promotedAt = GLib.DateTime.new_from_iso8601('2021-08-09T10:11:12Z', GLib.TimeZone.new_utc())!;
+	const pinnedContent = `${runId} pinned`;
+	const taggedContent = `${runId} tagged`;
+	const plainContent = `${runId} plain`;
+	const promotedContent = `${runId} promoted`;
+
+	const tracked = () => [...(tracker()?.['_entries'].values() ?? [])];
+	const withContent = (content: string) => tracked().filter((entry) => entry.content === content);
+
+	function assertMoved(where: string) {
+		const pins = withContent(pinnedContent);
+		assert(pins.length === 1, `${where}: the pinned entry is there ${pins.length} times`);
+		const pin = pins[0]!;
+		assert(pin.pinned, `${where}: the pinned entry is not pinned`);
+		assert(pin.title === 'Kept title', `${where}: the title changed`);
+		assert(JSON.stringify(pin.metadata) === JSON.stringify(metadata), `${where}: the metadata changed`);
+		assert(pin.datetime.to_unix() === pinnedAt.to_unix(), `${where}: the pinned datetime changed`);
+
+		const tags = withContent(taggedContent);
+		assert(tags.length === 1, `${where}: the tagged entry is there ${tags.length} times`);
+		const tag = tags[0]!;
+		assert(tag.tag === 'blue', `${where}: the tag changed`);
+		assert(tag.datetime.to_unix() === taggedAt.to_unix(), `${where}: the tagged datetime changed`);
+
+		assert(withContent(plainContent).length === 0, `${where}: the plain entry was kept`);
+
+		const promoted = withContent(promotedContent);
+		assert(promoted.length === 1, `${where}: the promoted entry is there ${promoted.length} times`);
+		const promotedEntry = promoted[0]!;
+		assert(promotedEntry.pinned, `${where}: the promoted entry is not pinned`);
+		assert(promotedEntry.title === 'Promoted title', `${where}: the promoted title changed`);
+		assert(promotedEntry.datetime.to_unix() === promotedAt.to_unix(), `${where}: the promoted datetime changed`);
+		return promotedEntry;
+	}
+
+	async function switched(where: string) {
+		await tracker()?.['initPromise'];
+		return assertMoved(where);
+	}
+
+	/** Loads the history from the file again, so this shows what was really saved */
+	async function restarted(where: string) {
+		Main.extensionManager.disableExtension(UUID);
+		await Scripting.sleep(400);
+		Main.extensionManager.enableExtension(UUID);
+		return switched(where);
+	}
+
+	try {
+		settings.set_int('history-time', 0);
+		settings.set_enum('clipboard-history', History.KeepPinnedAndTagged);
+		settings.set_string('database-location', GLib.build_filenamev([directory, 'first', 'clipboard.db']));
+		await tracker()?.['initPromise'];
+		settings.set_enum('database-backend', Backend.Json);
+		await tracker()?.['initPromise'];
+
+		const pinned = await tracker()!.insert(TEXT, pinnedContent, metadata);
+		assert(pinned !== null, 'the pinned entry was not saved');
+		pinned.pinned = true;
+		pinned.title = 'Kept title';
+		pinned.datetime = pinnedAt;
+		const tagged = await tracker()!.insert(TEXT, taggedContent, null);
+		assert(tagged !== null, 'the tagged entry was not saved');
+		tagged.tag = 'blue';
+		tagged.datetime = taggedAt;
+		const plain = await tracker()!.insert(TEXT, plainContent, null);
+		assert(plain !== null, 'the plain entry was not saved');
+		const promoted = await tracker()!.insert(TEXT, promotedContent, null);
+		assert(promoted !== null, 'the promoted entry was not saved');
+		promoted.pinned = true;
+		promoted.title = 'Promoted title';
+		promoted.datetime = promotedAt;
+		await Scripting.sleep(200);
+
+		settings.set_enum('database-backend', Backend.Sqlite);
+		await switched('sqlite');
+		await restarted('sqlite after a restart');
+		settings.set_enum('database-backend', Backend.Memory);
+		await switched('memory');
+
+		// The other folder already has this text, unpinned, with a tag of its own
+		const other = Gio.File.new_for_path(GLib.build_filenamev([directory, 'second']));
+		if (!other.query_exists(null)) other.make_directory_with_parents(null);
+		const otherFile = other.get_child('clipboard.json');
+		otherFile.replace_contents(
+			new TextEncoder().encode(
+				JSON.stringify({
+					version: 2,
+					entries: [
+						{
+							type: 'Text',
+							content: promotedContent,
+							pinned: false,
+							tag: 'green',
+							datetime: '2019-05-06T07:08:09.000000Z',
+							metadata: null,
+						},
+					],
+				}),
+			),
+			null,
+			false,
+			Gio.FileCreateFlags.REPLACE_DESTINATION,
+			null,
+		);
+		settings.set_string('database-location', GLib.build_filenamev([directory, 'second', 'clipboard.db']));
+		await switched('memory at the other location');
+		settings.set_enum('database-backend', Backend.Json);
+		const promotedEntry = await switched('json at the other location');
+		assert(promotedEntry.tag === 'green', 'the tag already in the target was removed');
+		assert(promotedEntry.pinned, 'the entry that was already in the target stayed unpinned');
+
+		const loaded = await restarted('json after a restart');
+		assert(loaded.tag === 'green', 'the loaded entry lost the tag it already had');
+
+		// Clear removes the row from the old file and must leave the image file in place
+		settings.set_enum('clipboard-history', History.Clear);
+		const imageFile = Gio.File.new_for_path(GLib.build_filenamev([directory, 'picture.bin']));
+		imageFile.replace_contents(new TextEncoder().encode('img'), null, false, Gio.FileCreateFlags.NONE, null);
+		const imageUri = imageFile.get_uri();
+		const image = await tracker()!.insert(IMAGE, imageUri, null);
+		assert(image !== null, 'the image was not saved');
+		image.pinned = true;
+		await Scripting.sleep(200);
+		settings.set_string('database-location', GLib.build_filenamev([directory, 'third', 'clipboard.db']));
+		await tracker()?.['initPromise'];
+		assert(imageFile.query_exists(null), 'the image file was deleted');
+		const images = withContent(imageUri);
+		assert(images.length === 1 && images[0]!.pinned, 'the pinned image did not move');
+		assert(otherFile.query_exists(null), 'the old JSON file is missing');
+		const [, oldBytes] = otherFile.load_contents(null);
+		const oldSaved = JSON.parse(new TextDecoder().decode(oldBytes)) as { entries: { content: string }[] };
+		assert(!oldSaved.entries.some((entry) => entry.content === imageUri), 'the old JSON file still has the image');
+	} finally {
+		if (!extension.clipboardManager) Main.extensionManager.enableExtension(UUID);
+		await waitFor(() => tracker() != null, 'the extension did not turn back on');
+		await tracker()?.['initPromise'];
+		await tracker()!.clear(History.Clear);
+		settings.set_int('history-time', time);
+		settings.set_enum('clipboard-history', history);
+		settings.set_string('database-location', location);
+		await tracker()?.['initPromise'];
+		settings.set_enum('database-backend', backend);
+		temporaryDirectories.push(directory);
+	}
+}
+
 export async function run() {
 	const extension = await waitForExtensionState();
 	await testRules(extension);
@@ -436,6 +597,7 @@ export async function run() {
 	await testDisableDuringLoad(extension);
 	await testSqliteClose(extension);
 	await testJsonRestart(extension);
+	await testSwitchKeepsPinned(extension);
 
 	// The database that was used last can still write to its file
 	await Scripting.sleep(1500);

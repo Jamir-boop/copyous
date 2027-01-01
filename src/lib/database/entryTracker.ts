@@ -117,8 +117,18 @@ export class ClipboardEntryTracker {
 	}
 
 	private async reload(): Promise<ClipboardEntry[]> {
+		const kept = this._database ? [...this._entries.values()].filter((entry) => entry.pinned || entry.tag) : [];
+
 		if (this._database) {
-			await this.clear();
+			if (this.ext.settings.get_enum('clipboard-history') === ClipboardHistory.Clear) {
+				await this.clear(ClipboardHistory.KeepPinnedAndTagged);
+				if (this.stopped || !this._database) return [];
+
+				// Without the 'delete' signal, so the image files stay for the new database
+				await this._database.delete(kept.map((entry) => entry.id));
+			} else {
+				await this.clear();
+			}
 			if (this.stopped) return [];
 			await this.closeDatabase();
 		}
@@ -184,9 +194,36 @@ export class ClipboardEntryTracker {
 		if (this.stopped) return [];
 
 		entries ??= await this.initMemory();
+		// Before track(), so notify does not write the same change again
+		await this.mergeKept(kept, entries);
+		if (this.stopped) return [];
+
 		this.track(...entries);
 		await this.deleteOldest();
 		return this.stopped ? [] : [...this._entries.values()];
+	}
+
+	/** Adds the pinned and tagged entries of the previous database to the one that was just opened */
+	private async mergeKept(kept: ClipboardEntry[], entries: ClipboardEntry[]) {
+		for (const old of kept) {
+			let entry = entries.find((item) => item.type === old.type && item.content === old.content);
+			if (!entry) {
+				// eslint-disable-next-line no-await-in-loop
+				entry = (await this._database?.insert(old.type, old.content, old.metadata)) ?? undefined;
+				if (!entry) continue;
+				entries.push(entry);
+			}
+
+			for (const property of ['pinned', 'tag', 'title', 'datetime'] as const) {
+				// Do not unpin or untag an entry that the new database already has
+				if (!old[property]) continue;
+
+				Object.assign(entry, { [property]: old[property] });
+				// One at a time: libgda statements time out when many are queued
+				// eslint-disable-next-line no-await-in-loop
+				await this._database?.updateProperty(entry, property);
+			}
+		}
 	}
 
 	private async closeDatabase() {
