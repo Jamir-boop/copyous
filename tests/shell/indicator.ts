@@ -4,7 +4,7 @@ import Shell from 'gi://Shell';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
 import type CopyousExtension from '../../src/extension.js';
-import { waitForExtensionState } from './performance.js';
+import { waitFor, waitForExtensionState } from './performance.js';
 
 export const METRICS = {};
 
@@ -15,14 +15,6 @@ function assert(condition: boolean, message: string): asserts condition {
 function copy(text: string) {
 	const source = Meta.SelectionSourceMemory.new('text/plain;charset=utf-8', new TextEncoder().encode(text));
 	Shell.Global.get().display.get_selection().set_owner(Meta.SelectionType.SELECTION_CLIPBOARD, source);
-}
-
-async function waitFor(condition: () => boolean, message: string) {
-	for (let i = 0; i < 200 && !condition(); i++) {
-		// eslint-disable-next-line no-await-in-loop
-		await Scripting.sleep(50);
-	}
-	assert(condition(), message);
 }
 
 async function testIndicator(extension: CopyousExtension) {
