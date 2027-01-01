@@ -27,12 +27,16 @@ export class CodeItem extends ClipboardItem {
 
 		const metadata: CodeMetadata = { language: null, ...entry.metadata };
 
-		this._code = new CodeLabel(ext, {
-			style_class: 'code-item-content',
-			language: metadata.language,
-			y_align: Clutter.ActorAlign.FILL,
-			y_expand: true,
-		});
+		this._code = new CodeLabel(
+			ext,
+			{
+				style_class: 'code-item-content',
+				language: metadata.language,
+				y_align: Clutter.ActorAlign.FILL,
+				y_expand: true,
+			},
+			metadata.language === null,
+		);
 		this._content.add_child(this._code);
 
 		this.codeItemSettings.connectObject(
@@ -75,6 +79,12 @@ export class CodeItem extends ClipboardItem {
 		);
 
 		this.updateCodeInfo();
+
+		// Save the language of an entry that was stored without one
+		this._code.connect('notify::language', () => {
+			const m = { language: null, ...this.entry.metadata };
+			if (m.language === null) this.entry.metadata = { language: this._code.language };
+		});
 	}
 
 	public override warm() {

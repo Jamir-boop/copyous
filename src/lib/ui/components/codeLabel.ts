@@ -424,6 +424,7 @@ export class CodeLabel extends St.Label {
 	/** Detects the language once, in steps that do not block the main loop */
 	private async detectLanguage(hljs: HLJSApi) {
 		this._shouldDetect = false;
+		const language = this._language;
 
 		const waitForIdle = () =>
 			new Promise<boolean>((resolve) => {
@@ -434,7 +435,9 @@ export class CodeLabel extends St.Label {
 				});
 			});
 		const result = await detectLanguage(hljs, this._code.slice(0, DETECTION_LENGTH), waitForIdle);
-		if (result?.language) this.language = { id: result.language, name: result.language };
+		const id = result?.language;
+		// The language can be changed while waiting
+		if (id && this._language === language) this.language = { id, name: hljs.getLanguage(id)?.name ?? id };
 	}
 
 	private updateLabel() {

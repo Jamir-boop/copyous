@@ -198,7 +198,6 @@ export class ClipboardItemHeader extends St.BoxLayout {
 		});
 		this.buttons.add_child(this._pinButton);
 
-		this._tagIcon = null;
 		this._extension = ext;
 
 		// Bind properties
