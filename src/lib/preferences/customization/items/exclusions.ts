@@ -11,6 +11,7 @@ import { globToRegex } from '../../../common/glob.js';
 import { Icon } from '../../../common/icons.js';
 
 Gio._promisify(Gtk.FileDialog.prototype, 'open', 'open_finish');
+Gio._promisify(Adw.AlertDialog.prototype, 'choose');
 
 @registerClass()
 class GlobSyntaxPopover extends Gtk.Popover {
@@ -220,10 +221,11 @@ class AddExclusionPatternDialog extends Adw.AlertDialog {
 	}
 }
 
+/** A list of strings with a button to add one. `askExclusion` returns null if the user cancels. */
 @registerClass({
 	Properties: {
-		'exclusion-patterns': GObject.ParamSpec.boxed(
-			'exclusion-patterns',
+		exclusions: GObject.ParamSpec.boxed(
+			'exclusions',
 			null,
 			null,
 			GObject.ParamFlags.READWRITE,
@@ -235,41 +237,29 @@ export class ExclusionsGroup extends Adw.PreferencesGroup {
 	private _listModel = new Gtk.StringList();
 
 	constructor(
-		window: Adw.PreferencesWindow,
-		dialogHeading: string,
-		dialogBody: string,
-		dialogTestTitle: string,
-		glob: boolean,
-		params?: Partial<Adw.PreferencesGroup.ConstructorProps>,
+		placeholder: string,
+		askExclusion: () => Promise<string | null>,
+		params: Partial<Adw.PreferencesGroup.ConstructorProps>,
 	) {
-		super({
-			...params,
-			header_suffix: new Gtk.Button({
-				icon_name: Icon.Add,
-				valign: Gtk.Align.CENTER,
-				css_classes: ['flat'],
-			}),
-		});
+		super(params);
 
-		const addFileExclusionPatternDialog = new AddExclusionPatternDialog(
-			dialogHeading,
-			dialogBody,
-			dialogTestTitle,
-			glob,
-		);
-		addFileExclusionPatternDialog.connect('response', (_dialog, response) => {
-			if (response === 'add') {
-				const pattern = addFileExclusionPatternDialog.pattern;
-				this._listModel.append(pattern);
-				this.notify('exclusion-patterns');
-			}
+		const addButton = new Gtk.Button({
+			icon_name: Icon.Add,
+			valign: Gtk.Align.CENTER,
+			css_classes: ['flat'],
 		});
+		this.header_suffix = addButton;
+		addButton.connect('clicked', async () => {
+			const exclusion = await askExclusion();
+			if (exclusion === null) return;
 
-		this.header_suffix!.connect('clicked', () => {
-			addFileExclusionPatternDialog.present(window);
+			this._listModel.append(exclusion);
+			this.notify('exclusions');
 		});
 
 		const list = new Gtk.ListBox({ css_classes: ['boxed-list'], selection_mode: Gtk.SelectionMode.NONE });
+		this.add(list);
+
 		list.bind_model(this._listModel, (item) => {
 			const row = new Adw.ActionRow({ title: item.string });
 
@@ -278,24 +268,19 @@ export class ExclusionsGroup extends Adw.PreferencesGroup {
 				valign: Gtk.Align.CENTER,
 				css_classes: ['flat', 'destructive-action'],
 			});
+			row.add_suffix(deleteButton);
 			deleteButton.connect('clicked', () => {
 				this._listModel.remove(row.get_index());
-				this.notify('exclusion-patterns');
+				this.notify('exclusions');
 			});
-			row.add_suffix(deleteButton);
 
 			return row;
 		});
-		list.set_placeholder(
-			new Adw.ActionRow({
-				title: _('No Exclusion Patterns'),
-				sensitive: false,
-			}),
-		);
-		this.add(list);
+
+		list.set_placeholder(new Adw.ActionRow({ title: placeholder, sensitive: false }));
 	}
 
-	get exclusionPatterns(): string[] {
+	get exclusions(): string[] {
 		const strings: string[] = [];
 		for (let i = 0; i < this._listModel.n_items; i++) {
 			const string = this._listModel.get_string(i);
@@ -304,8 +289,26 @@ export class ExclusionsGroup extends Adw.PreferencesGroup {
 		return strings;
 	}
 
-	set exclusionPatterns(patterns: string[]) {
-		this._listModel.splice(0, this._listModel.n_items, patterns);
-		this.notify('exclusion-patterns');
+	set exclusions(exclusions: string[]) {
+		this._listModel.splice(0, this._listModel.n_items, exclusions);
+		this.notify('exclusions');
+	}
+}
+
+@registerClass()
+export class ExclusionPatternsGroup extends ExclusionsGroup {
+	constructor(
+		window: Adw.PreferencesWindow,
+		dialogHeading: string,
+		dialogBody: string,
+		dialogTestTitle: string,
+		glob: boolean,
+		params: Partial<Adw.PreferencesGroup.ConstructorProps>,
+	) {
+		const askPattern = async () => {
+			const dialog = new AddExclusionPatternDialog(dialogHeading, dialogBody, dialogTestTitle, glob);
+			return (await dialog.choose(window, null)) === 'add' ? dialog.pattern : null;
+		};
+		super(_('No Exclusion Patterns'), askPattern, params);
 	}
 }

@@ -1,5 +1,4 @@
 import Adw from 'gi://Adw';
-import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gio from 'gi://Gio';
 import GioUnix from 'gi://GioUnix';
@@ -12,6 +11,7 @@ import Preferences from '../../../prefs.js';
 import { registerClass } from '../../common/gjs.js';
 import { Icon } from '../../common/icons.js';
 import { CopyousSettings } from '../../common/settings.js';
+import { ExclusionsGroup } from '../customization/items/exclusions.js';
 
 Gio._promisify(Adw.AlertDialog.prototype, 'choose');
 
@@ -209,83 +209,6 @@ class WMClassExclusionDialog extends Adw.AlertDialog {
 	}
 }
 
-@registerClass({
-	Properties: {
-		exclusions: GObject.ParamSpec.boxed(
-			'exclusions',
-			null,
-			null,
-			GObject.ParamFlags.READWRITE,
-			GLib.strv_get_type(),
-		),
-	},
-})
-class AppExclusionsGroup extends Adw.PreferencesGroup {
-	private _listModel = new Gtk.StringList();
-
-	constructor(window: Adw.PreferencesWindow, title: string) {
-		super({ title });
-
-		const addExclusion = new Gtk.Button({
-			icon_name: Icon.Add,
-			valign: Gtk.Align.CENTER,
-			css_classes: ['flat'],
-		});
-		this.header_suffix = addExclusion;
-
-		const list = new Gtk.ListBox({ css_classes: ['boxed-list'], selection_mode: Gtk.SelectionMode.NONE });
-		this.add(list);
-
-		list.bind_model(this._listModel, (item) => {
-			const row = new Adw.ActionRow({ title: item.string });
-
-			const deleteButton = new Gtk.Button({
-				icon_name: Icon.Delete,
-				valign: Gtk.Align.CENTER,
-				css_classes: ['flat', 'destructive-action'],
-			});
-			row.add_suffix(deleteButton);
-			deleteButton.connect('clicked', () => {
-				this._listModel.remove(row.get_index());
-				this.notify('exclusions');
-			});
-
-			return row;
-		});
-
-		list.set_placeholder(
-			new Adw.ActionRow({
-				title: _('No Exclusions'),
-				sensitive: false,
-			}),
-		);
-
-		// Dialog
-		addExclusion.connect('clicked', async () => {
-			const addExclusionDialog = new WMClassExclusionDialog();
-			const response = await addExclusionDialog.choose(window, null);
-			if (response === 'add') {
-				this._listModel.append(addExclusionDialog.exclusion);
-				this.notify('exclusions');
-			}
-		});
-	}
-
-	get exclusions(): string[] {
-		const strings: string[] = [];
-		for (let i = 0; i < this._listModel.n_items; i++) {
-			const string = this._listModel.get_string(i);
-			if (string) strings.push(string);
-		}
-		return strings;
-	}
-
-	set exclusions(exclusions: string[]) {
-		this._listModel.splice(0, this._listModel.n_items, exclusions);
-		this.notify('exclusions');
-	}
-}
-
 @registerClass()
 export class AppExclusionsPage extends Adw.NavigationPage {
 	constructor(prefs: Preferences, window: Adw.PreferencesWindow) {
@@ -301,7 +224,13 @@ export class AppExclusionsPage extends Adw.NavigationPage {
 		toolbarView.content = page;
 
 		// App Exclusions
-		const wmClassExclusionsGroup = new AppExclusionsGroup(window, _('App Exclusions'));
+		const askWmClass = async () => {
+			const dialog = new WMClassExclusionDialog();
+			return (await dialog.choose(window, null)) === 'add' ? dialog.exclusion : null;
+		};
+		const wmClassExclusionsGroup = new ExclusionsGroup(_('No Exclusions'), askWmClass, {
+			title: _('App Exclusions'),
+		});
 		page.add(wmClassExclusionsGroup);
 
 		// Bind properties

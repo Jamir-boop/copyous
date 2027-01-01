@@ -11,7 +11,7 @@ import { registerClass } from '../../../common/gjs.js';
 import { Icon } from '../../../common/icons.js';
 import { bind_enum } from '../../../common/settings.js';
 import { makeResettable } from '../../utils.js';
-import { ExclusionsGroup } from './exclusions.js';
+import { ExclusionPatternsGroup } from './exclusions.js';
 
 @registerClass({
 	Properties: {
@@ -38,7 +38,7 @@ class LinkExclusionsPage extends Adw.NavigationPage {
 		toolbarView.content = page;
 
 		// Link Exclusion Patterns
-		const linkPreviewExclusionPatternsGroup = new ExclusionsGroup(
+		const linkPreviewExclusionPatternsGroup = new ExclusionPatternsGroup(
 			window,
 			_('Add Pattern'),
 			_('Enter a regular expression to exclude links that should not have a preview.'),
@@ -53,7 +53,7 @@ class LinkExclusionsPage extends Adw.NavigationPage {
 		this.bind_property(
 			'link-preview-exclusion-patterns',
 			linkPreviewExclusionPatternsGroup,
-			'exclusion-patterns',
+			'exclusions',
 			GObject.BindingFlags.BIDIRECTIONAL,
 		);
 	}

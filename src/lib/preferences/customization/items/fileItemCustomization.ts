@@ -11,7 +11,7 @@ import { flagsParamSpec, registerClass } from '../../../common/gjs.js';
 import { Icon } from '../../../common/icons.js';
 import { FilePreviewType, bind_enum, bind_flags } from '../../../common/settings.js';
 import { makeResettable } from '../../utils.js';
-import { ExclusionsGroup } from './exclusions.js';
+import { ExclusionPatternsGroup } from './exclusions.js';
 
 @registerClass({
 	Properties: {
@@ -86,7 +86,7 @@ class FileExclusionsPage extends Adw.NavigationPage {
 		filePreviewType.add(this._thumbnailPreview);
 
 		// File Exclusion Patterns
-		const filePreviewExclusionPatternsGroup = new ExclusionsGroup(
+		const filePreviewExclusionPatternsGroup = new ExclusionPatternsGroup(
 			window,
 			_('Add Pattern'),
 			_('Enter a glob pattern to exclude files that should not have a preview.'),
@@ -101,7 +101,7 @@ class FileExclusionsPage extends Adw.NavigationPage {
 		this.bind_property(
 			'file-preview-exclusion-patterns',
 			filePreviewExclusionPatternsGroup,
-			'exclusion-patterns',
+			'exclusions',
 			GObject.BindingFlags.BIDIRECTIONAL,
 		);
 	}
