@@ -315,6 +315,50 @@ async function testDialog(extension: CopyousExtension) {
 		await close();
 	}
 
+	async function testFilters() {
+		dialog.clearEntries();
+		const words = ['red apple', 'Green APPLE', 'café', 'apple pie', ''];
+		const tags = [null, 'red', 'blue'] as const;
+		for (let i = 0; i < 60; i++) {
+			const entry = createEntry(i, words[i % 5]);
+			entry.pinned = i % 4 === 0;
+			entry.tag = tags[i % 3]!;
+			if (i % 7 === 0) entry.title = 'Apple title';
+			dialog.addEntry(entry);
+		}
+		await open();
+
+		// Each step changes one filter, so that the order of the changes matters if old results are reused
+		const queries = ['', 'a', 'apple', 'apple p', 'CAFE', 'title', 'nothing'];
+		for (let step = 0, random = 1; step < 300; step++) {
+			random = (random * 48271) % 2147483647;
+			const choice = random >> 8;
+			if (step % 6 === 0) searchEntry.pinned = choice % 2 === 0;
+			else if (step % 6 === 1) searchEntry.tag = tags[choice % 3]!;
+			else if (step % 6 === 2) searchEntry.type = ([null, 'Text', 'Code'] as const)[choice % 3]!;
+			else if (step % 6 === 3) settings.set_boolean('exclude-pinned', choice % 2 === 0);
+			else if (step % 6 === 4) settings.set_boolean('exclude-tagged', choice % 2 === 0);
+			else searchEntry.text = queries[choice % queries.length]!;
+
+			const { pinned, tag, type } = searchEntry;
+			const text = searchEntry.text.toLowerCase();
+			const expected = allCards().filter(
+				({ entry }) =>
+					(entry.pinned === pinned || (!pinned && !settings.get_boolean('exclude-pinned'))) &&
+					(entry.tag === tag || (!tag && !settings.get_boolean('exclude-tagged'))) &&
+					(!type || entry.type === type) &&
+					`${entry.content}\n${entry.title}`.toLowerCase().replaceAll('é', 'e').includes(text),
+			);
+			assert(
+				cards().map(name).join() === expected.map(name).join(),
+				`Step ${step}: found ${cards().length} cards, not ${expected.length}, for "${text}", ${pinned}, ${tag}, ${type}`,
+			);
+		}
+		settings.set_boolean('exclude-pinned', false);
+		settings.set_boolean('exclude-tagged', false);
+		await close();
+	}
+
 	async function testWheel() {
 		const seat = Clutter.get_default_backend().get_default_seat();
 		const pointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
@@ -473,6 +517,7 @@ async function testDialog(extension: CopyousExtension) {
 		settings.set_int('clipboard-size', 700);
 		testHighlighting();
 		await testStatus();
+		await testFilters();
 		await testWheel();
 		await testDeletedCards();
 		await testLayout('Vertical');
@@ -648,6 +693,8 @@ export async function run() {
 		'clipboard-size',
 		'header-controls-visibility',
 		'middle-click-action',
+		'exclude-pinned',
+		'exclude-tagged',
 	] as const;
 	const values = keys.map((key) => settings.get_value(key));
 

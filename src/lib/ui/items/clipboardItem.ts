@@ -150,7 +150,7 @@ export class ClipboardItem extends St.Button {
 	}
 
 	public search(query: SearchQuery) {
-		this.visible = query.matchesEntry(this.visible, this.entry, this.entry.content);
+		this.visible = query.matchesEntry(this.entry, this.entry.content);
 	}
 
 	private updateSize() {

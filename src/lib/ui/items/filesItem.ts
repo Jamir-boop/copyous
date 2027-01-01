@@ -170,10 +170,8 @@ export class FilesItem extends ClipboardItem {
 			// Without the scheme, or the query "file" would match every card
 			const paths = this.entry.content.split('\n').map((uri) => tryDecodeURI(uri).replace(/^file:\/\//, ''));
 			const homePaths = this._inHome ? paths.filter((path) => path.startsWith(home)) : [];
-			this._searchTexts = [...paths, ...homePaths.map((path) => `~/${path.slice(home.length)}`)].map((path) =>
-				path.toLowerCase(),
-			);
+			this._searchTexts = [...paths, ...homePaths.map((path) => `~/${path.slice(home.length)}`)];
 		}
-		this.visible = query.matchesEntry(this.visible, this.entry, ...this._searchTexts);
+		this.visible = query.matchesEntry(this.entry, ...this._searchTexts);
 	}
 }

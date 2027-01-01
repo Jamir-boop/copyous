@@ -13,7 +13,7 @@ import {
 } from '../misc/actor.js';
 import { ClipboardItem } from './items/clipboardItem.js';
 import { State, StatusItem } from './items/statusItem.js';
-import { SearchChange, SearchQuery } from './searchEntry.js';
+import { SearchQuery } from './searchEntry.js';
 
 /** Time in ms between two slices of warming cards, about one frame */
 const WARM_INTERVAL = 16;
@@ -382,8 +382,7 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 	}
 
 	public search(query: SearchQuery): void {
-		// Copy search query, but with SearchChange.Different to always force re-search
-		this._lastQuery = query.withChange(SearchChange.Different);
+		this._lastQuery = query;
 
 		let focusChild: ClipboardItem | null = null;
 		let hadFocus = false;

@@ -10,7 +10,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import type CopyousExtension from '../../extension.js';
 import { ItemType, ItemTypes, Tag, Tags } from '../common/constants.js';
-import { enumParamSpec, registerClass } from '../common/gjs.js';
+import { registerClass } from '../common/gjs.js';
 import { Icon, loadIcon } from '../common/icons.js';
 import { ClipboardEntry } from '../database/database.js';
 import { ButtonMask } from '../misc/compatibility.js';
@@ -18,84 +18,23 @@ import { Shortcut } from '../misc/shortcuts.js';
 import { createTextSearch } from '../misc/textSearch.js';
 import { TagsItem } from './components/tagsItem.js';
 
-export const SearchChange = {
-	Same: 0,
-	Different: 1,
-	LessStrict: 2,
-	MoreStrict: 3,
-} as const;
-
-export type SearchChange = (typeof SearchChange)[keyof typeof SearchChange];
-
-@registerClass({
-	Properties: {
-		'change': enumParamSpec('change', GObject.ParamFlags.READABLE, SearchChange, 0),
-		'query': GObject.ParamSpec.string('query', null, null, GObject.ParamFlags.READABLE, ''),
-		'pinned': GObject.ParamSpec.boolean('pinned', null, null, GObject.ParamFlags.READABLE, false),
-		'exclude-pinned': GObject.ParamSpec.boolean('exclude-pinned', null, null, GObject.ParamFlags.READABLE, false),
-		'tag': GObject.ParamSpec.string('tag', null, null, GObject.ParamFlags.READABLE, ''),
-		'exclude-tagged': GObject.ParamSpec.boolean('exclude-tagged', null, null, GObject.ParamFlags.READABLE, false),
-		'type': GObject.ParamSpec.string('type', null, null, GObject.ParamFlags.READABLE, ''),
-	},
-})
-export class SearchQuery extends GObject.Object {
+export class SearchQuery {
 	constructor(
-		readonly change: SearchChange,
-		readonly query: string,
-		readonly pinned: boolean,
-		readonly excludePinned: boolean,
-		readonly tag: Tag | null,
-		readonly excludeTagged: boolean,
-		readonly type: ItemType | null,
+		private readonly query: string,
+		private readonly pinned: boolean,
+		private readonly excludePinned: boolean,
+		private readonly tag: Tag | null,
+		private readonly excludeTagged: boolean,
+		private readonly type: ItemType | null,
 		private readonly contains: (text: string, query: string) => boolean,
-	) {
-		super();
-	}
+	) {}
 
-	public matchesPinned(pinned: boolean): boolean {
-		return (!this.pinned && !this.excludePinned) || this.pinned === pinned;
-	}
+	public matchesEntry(entry: ClipboardEntry, ...texts: string[]): boolean {
+		if ((this.pinned || this.excludePinned) && entry.pinned !== this.pinned) return false;
+		if ((this.tag !== null || this.excludeTagged) && entry.tag !== this.tag) return false;
+		if (this.type !== null && entry.type !== this.type) return false;
 
-	public matchesTag(tag: Tag | null): boolean {
-		return (this.tag === null && !this.excludeTagged) || this.tag === tag;
-	}
-
-	public matchesType(type: ItemType): boolean {
-		return this.type === null || this.type === type;
-	}
-
-	public matchesProperties(pinned: boolean, tag: Tag | null, type: ItemType): boolean {
-		return this.matchesPinned(pinned) && this.matchesTag(tag) && this.matchesType(type);
-	}
-
-	public matchesQuery(...text: string[]): boolean {
-		if (this.query.length === 0) return true;
-		if (text.length === 0) return false;
-
-		return text.some((s) => this.contains(s, this.query));
-	}
-
-	public matchesEntry(state: boolean, entry: ClipboardEntry, ...text: string[]): boolean {
-		if (this.change === SearchChange.Same) return state;
-		if (this.change === SearchChange.LessStrict && state) return true;
-		if (this.change === SearchChange.MoreStrict && !state) return false;
-
-		if (!this.matchesProperties(entry.pinned, entry.tag, entry.type)) return false;
-		if (this.matchesQuery(...text)) return true;
-		return entry.title ? this.matchesQuery(entry.title) : false;
-	}
-
-	public withChange(change: SearchChange): SearchQuery {
-		return new SearchQuery(
-			change,
-			this.query,
-			this.pinned,
-			this.excludePinned,
-			this.tag,
-			this.excludeTagged,
-			this.type,
-			this.contains,
-		);
+		return [...texts, entry.title].some((text) => this.contains(text, this.query));
 	}
 
 	public equals(other: SearchQuery): boolean {
@@ -259,7 +198,7 @@ class ItemPopupMenu extends PopupMenu.PopupMenu<ItemPopupMenuSignals> {
 	},
 	Signals: {
 		search: {
-			param_types: [SearchQuery.$gtype],
+			param_types: [GObject.TYPE_JSOBJECT],
 		},
 		activate: {},
 	},
@@ -430,68 +369,9 @@ export class SearchEntry extends St.Entry {
 	get searchQuery(): SearchQuery {
 		const excludePinned = this.ext.settings.get_boolean('exclude-pinned');
 		const excludeTagged = this.ext.settings.get_boolean('exclude-tagged');
-		const query = this.text;
-
-		let change: SearchChange;
-		if (!this._prevSearch) {
-			change = SearchChange.Different;
-		} else {
-			// Query
-			let queryChange: SearchChange;
-			if (query === this._prevSearch.query) queryChange = SearchChange.Same;
-			else if (query.includes(this._prevSearch.query)) queryChange = SearchChange.MoreStrict;
-			else if (this._prevSearch.query.includes(query)) queryChange = SearchChange.LessStrict;
-			else queryChange = SearchChange.Different;
-
-			change = queryChange;
-
-			// Pinned
-			const prevUnpinned = this._prevSearch.matchesPinned(false);
-			const prevPinned = this._prevSearch.matchesPinned(true);
-			const unpinned = (!this.pinned && !excludePinned) || !this.pinned;
-			const pinned = (!this.pinned && !excludePinned) || this.pinned;
-
-			let pinnedChange: SearchChange;
-			if (prevUnpinned === unpinned && prevPinned === pinned) pinnedChange = SearchChange.Same;
-			else if (prevUnpinned !== unpinned && prevPinned !== pinned) pinnedChange = SearchChange.Different;
-			else if ((prevUnpinned && !unpinned) || (prevPinned && !pinned)) pinnedChange = SearchChange.MoreStrict;
-			else pinnedChange = SearchChange.LessStrict;
-
-			if (pinnedChange !== SearchChange.Same)
-				change =
-					change === SearchChange.Same || change === pinnedChange ? pinnedChange : SearchChange.Different;
-
-			// Tagged
-			let taggedChange: SearchChange;
-			if (this._prevSearch.excludeTagged !== excludeTagged) taggedChange = SearchChange.Different;
-			else if (this.tag !== null) {
-				if (this._prevSearch.tag === null && !excludeTagged) taggedChange = SearchChange.MoreStrict;
-				else if (this._prevSearch.tag === this.tag) taggedChange = SearchChange.Same;
-				else taggedChange = SearchChange.Different;
-			} else {
-				if (this._prevSearch.tag === null) taggedChange = SearchChange.Same;
-				else if (excludeTagged) taggedChange = SearchChange.Different;
-				else taggedChange = SearchChange.LessStrict;
-			}
-
-			if (taggedChange !== SearchChange.Same)
-				change =
-					change === SearchChange.Same || change === taggedChange ? taggedChange : SearchChange.Different;
-
-			// Type
-			let typeChange: SearchChange;
-			if (this._prevSearch.type === this.type) typeChange = SearchChange.Same;
-			else if (this.type === null) typeChange = SearchChange.LessStrict;
-			else if (this._prevSearch.type === null) typeChange = SearchChange.MoreStrict;
-			else typeChange = SearchChange.Different;
-
-			if (typeChange !== SearchChange.Same)
-				change = change === SearchChange.Same || change === typeChange ? typeChange : SearchChange.Different;
-		}
 
 		return new SearchQuery(
-			change,
-			query,
+			this.text,
 			this.pinned,
 			excludePinned,
 			this.tag,

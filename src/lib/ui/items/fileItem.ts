@@ -96,7 +96,7 @@ export class FileItem extends ClipboardItem {
 
 	public override search(query: SearchQuery): void {
 		const file = this.entry.content.substring('file://'.length);
-		this.visible = query.matchesEntry(this.visible, this.entry, file, this._file.text);
+		this.visible = query.matchesEntry(this.entry, file, this._file.text);
 	}
 
 	private async updateFilePreview() {

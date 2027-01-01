@@ -317,7 +317,7 @@ export class LinkItem extends ClipboardItem {
 		const searchTexts = [this.entry.content];
 		if (metadata.title) searchTexts.push(metadata.title);
 		if (metadata.description) searchTexts.push(metadata.description);
-		this.visible = query.matchesEntry(this.visible, this.entry, ...searchTexts);
+		this.visible = query.matchesEntry(this.entry, ...searchTexts);
 	}
 
 	private async updateLinkPreview() {
