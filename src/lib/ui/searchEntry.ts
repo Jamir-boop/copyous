@@ -15,15 +15,8 @@ import { Icon, loadIcon } from '../common/icons.js';
 import { ClipboardEntry } from '../database/database.js';
 import { ButtonMask } from '../misc/compatibility.js';
 import { Shortcut } from '../misc/shortcuts.js';
+import { createTextSearch } from '../misc/textSearch.js';
 import { TagsItem } from './components/tagsItem.js';
-
-function localeContains(collator: Intl.Collator, text: string, query: string): boolean {
-	for (let offset = 0; offset <= text.length - query.length; offset++) {
-		const comparison = collator.compare(text.substring(offset, offset + query.length), query);
-		if (comparison === 0) return true;
-	}
-	return false;
-}
 
 export const SearchChange = {
 	Same: 0,
@@ -54,7 +47,7 @@ export class SearchQuery extends GObject.Object {
 		readonly tag: Tag | null,
 		readonly excludeTagged: boolean,
 		readonly type: ItemType | null,
-		private readonly collator: Intl.Collator,
+		private readonly contains: (text: string, query: string) => boolean,
 	) {
 		super();
 	}
@@ -79,7 +72,7 @@ export class SearchQuery extends GObject.Object {
 		if (this.query.length === 0) return true;
 		if (text.length === 0) return false;
 
-		return text.some((s) => localeContains(this.collator, s, this.query));
+		return text.some((s) => this.contains(s, this.query));
 	}
 
 	public matchesEntry(state: boolean, entry: ClipboardEntry, ...text: string[]): boolean {
@@ -101,7 +94,7 @@ export class SearchQuery extends GObject.Object {
 			this.tag,
 			this.excludeTagged,
 			this.type,
-			this.collator,
+			this.contains,
 		);
 	}
 
@@ -272,7 +265,7 @@ class ItemPopupMenu extends PopupMenu.PopupMenu<ItemPopupMenuSignals> {
 	},
 })
 export class SearchEntry extends St.Entry {
-	private readonly _collator: Intl.Collator = new Intl.Collator(undefined, { sensitivity: 'base' });
+	private readonly _contains = createTextSearch();
 
 	private _prevSearch: SearchQuery | null = null;
 	private _pinned: boolean = false;
@@ -504,7 +497,7 @@ export class SearchEntry extends St.Entry {
 			this.tag,
 			excludeTagged,
 			this.type,
-			this._collator,
+			this._contains,
 		);
 	}
 
