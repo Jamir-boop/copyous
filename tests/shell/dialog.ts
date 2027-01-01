@@ -364,6 +364,60 @@ async function testDialog(extension: CopyousExtension) {
 		await close();
 	}
 
+	async function testShift() {
+		const manager = extension.shortcutsManager!;
+		const keyboard = Clutter.get_default_backend()
+			.get_default_seat()
+			.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+		const press = async (key: number, down: boolean) => {
+			const state = down ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED;
+			keyboard.notify_keyval(GLib.get_monotonic_time(), key, state);
+			await Scripting.sleep(50);
+		};
+		const visibility = settings.get_enum('header-controls-visibility');
+		settings.set_enum('header-controls-visibility', 0 /* visible */);
+
+		dialog.clearEntries();
+		const entries = [0, 1, 2].map((i) => createEntry(i));
+		entries[0]!.pinned = true;
+		entries[1]!.tag = 'red';
+		for (const entry of entries) dialog.addEntry(entry);
+		const expectButtons = (expected: string, message: string) => {
+			const visible = cards().map((card) => Number(card['_header']['_deleteButton'].visible));
+			assert(
+				visible.join() === expected,
+				`${message}: the delete buttons are ${visible.join()}, not ${expected}`,
+			);
+		};
+
+		let changes = 0;
+		const id = manager.connect('notify::shift', () => changes++);
+
+		await open();
+		await settle('Shift');
+		expectButtons('0,0,1', 'Without shift');
+		await press(Clutter.KEY_Shift_L, true);
+		expectButtons('1,1,1', 'With shift');
+		await press(Clutter.KEY_Shift_R, true);
+		await press(Clutter.KEY_Shift_L, false);
+		expectButtons('1,1,1', 'With the other shift');
+		await press(Clutter.KEY_Shift_R, false);
+		expectButtons('0,0,1', 'Released shift');
+		assert(changes === 2, `Shift changed ${changes} times, not 2`);
+
+		await close();
+		assert(changes === 2, 'Closing updated all cards while shift was not down');
+		await open();
+		await press(Clutter.KEY_Shift_L, true);
+		expectButtons('1,1,1', 'With shift again');
+		await close();
+		expectButtons('0,0,1', 'Closed with shift');
+		await press(Clutter.KEY_Shift_L, false);
+
+		manager.disconnect(id);
+		settings.set_enum('header-controls-visibility', visibility);
+	}
+
 	async function testWheel() {
 		const seat = Clutter.get_default_backend().get_default_seat();
 		const pointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
@@ -523,6 +577,7 @@ async function testDialog(extension: CopyousExtension) {
 		testHighlighting();
 		await testStatus();
 		await testFilters();
+		await testShift();
 		await testWheel();
 		await testDeletedCards();
 		await testLayout('Vertical');

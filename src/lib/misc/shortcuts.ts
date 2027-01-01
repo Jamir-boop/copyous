@@ -110,29 +110,31 @@ export class ShortcutManager extends GObject.Object {
 	private keyPressEvent(_actor: Clutter.Actor, event: Clutter.Event) {
 		const key = event.get_key_symbol();
 		if (key === Clutter.KEY_Shift_L) {
-			this._shiftL = true;
-			this.notify('shift');
+			this.setShift(true, this._shiftR);
 		} else if (key === Clutter.KEY_Shift_R) {
-			this._shiftR = true;
-			this.notify('shift');
+			this.setShift(this._shiftL, true);
 		}
 	}
 
 	private keyReleaseEvent(_actor: Clutter.Actor, event: Clutter.Event) {
 		const key = event.get_key_symbol();
 		if (key === Clutter.KEY_Shift_L) {
-			this._shiftL = false;
-			this.notify('shift');
+			this.setShift(false, this._shiftR);
 		} else if (key === Clutter.KEY_Shift_R) {
-			this._shiftR = false;
-			this.notify('shift');
+			this.setShift(this._shiftL, false);
 		}
 	}
 
 	private hideEvent(_actor: Clutter.Actor) {
-		this._shiftL = false;
-		this._shiftR = false;
-		this.notify('shift');
+		this.setShift(false, false);
+	}
+
+	// Every item listens to this property, so only notify when it changes
+	private setShift(left: boolean, right: boolean) {
+		const previous = this.shift;
+		this._shiftL = left;
+		this._shiftR = right;
+		if (this.shift !== previous) this.notify('shift');
 	}
 
 	private async updateActions(save: boolean = false) {
