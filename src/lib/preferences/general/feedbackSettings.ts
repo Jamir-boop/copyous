@@ -300,27 +300,17 @@ export class FeedbackSettings extends Adw.PreferencesGroup {
 	private updateSoundLabel() {
 		if (!this._soundChooserPage) return;
 
-		this._soundLabel.label = (() => {
-			switch (this._soundChooserPage.sound) {
-				case Sound.None:
-					return _('None');
-				case Sound.Click:
-					return _('Click');
-				case Sound.Hum:
-					return _('Hum');
-				case Sound.String:
-					return _('String');
-				case Sound.Swing:
-					return _('Swing');
-				case Sound.Message:
-					return _('Message');
-				case Sound.MessageNewInstant:
-					return _('Message New Instant');
-				case Sound.Bell:
-					return _('Bell');
-				case Sound.DialogWarning:
-					return _('Dialog Warning');
-			}
-		})();
+		const labels: Record<Sound, string> = {
+			[Sound.None]: _('None'),
+			[Sound.Click]: _('Click'),
+			[Sound.Hum]: _('Hum'),
+			[Sound.String]: _('String'),
+			[Sound.Swing]: _('Swing'),
+			[Sound.Message]: _('Message'),
+			[Sound.MessageNewInstant]: _('Message New Instant'),
+			[Sound.Bell]: _('Bell'),
+			[Sound.DialogWarning]: _('Dialog Warning'),
+		};
+		this._soundLabel.label = labels[this._soundChooserPage.sound];
 	}
 }

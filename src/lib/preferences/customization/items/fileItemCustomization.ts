@@ -9,19 +9,9 @@ import { gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensio
 import Preferences from '../../../../prefs.js';
 import { flagsParamSpec, registerClass } from '../../../common/gjs.js';
 import { Icon } from '../../../common/icons.js';
-import { bind_enum, bind_flags } from '../../../common/settings.js';
+import { FilePreviewType, bind_enum, bind_flags } from '../../../common/settings.js';
 import { makeResettable } from '../../utils.js';
 import { ExclusionsGroup } from './exclusions.js';
-
-const FilePreviewType = {
-	None: 0,
-	Text: 0b001,
-	Image: 0b010,
-	Thumbnail: 0b100,
-	All: 0b111,
-} as const;
-
-export type FilePreviewType = (typeof FilePreviewType)[keyof typeof FilePreviewType];
 
 @registerClass({
 	Properties: {
