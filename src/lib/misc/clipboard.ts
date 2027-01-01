@@ -55,10 +55,11 @@ interface Copy {
 	previousSave: boolean;
 }
 
-/** Decodes a URI, or returns it unchanged if the file name is not valid UTF-8 */
+/** Decodes a file URI, or returns it unchanged if the file name is not valid UTF-8 */
 export function tryDecodeURI(uri: string): string {
 	try {
-		return decodeURI(uri);
+		// Unlike decodeURI, this also decodes # ? and ; which a file name can contain
+		return decodeURIComponent(uri);
 	} catch {
 		return uri;
 	}

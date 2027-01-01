@@ -211,17 +211,28 @@ async function testCards(extension: CopyousExtension) {
 
 		try {
 			// The stored language is kept when it is not installed
-			for (const language of [{ id: 'nix', name: 'Nix' }, null]) {
-				const entry = createEntry('Code', 'a < b', { language });
+			const language = { id: 'nix', name: 'Nix' };
+			const nixEntry = createEntry('Code', 'a < b', { language });
+			const nixCard = addCard<CodeItem>(nixEntry);
+			nixCard.warm();
+			await Scripting.sleep(200);
+			assertEqual(nixCard['_code']['_highlighted'], 'a &lt; b', 'Code with an unknown language');
+			assertEqual(nixEntry.metadata, { language }, 'Stored language');
+			assertEqual(steps.length, 0, 'Detection steps for a stored language');
+
+			// The language is detected and saved when it is not stored
+			for (const metadata of [{ language: null }, null]) {
+				const entry = createEntry('Code', 'a < b', metadata);
 				const card = addCard<CodeItem>(entry);
 				card.warm();
-				const label = card['_code'];
-				assertEqual(label['_highlighted'], 'a &lt; b', 'Code with an unknown language');
-				await Scripting.sleep(200);
-				assertEqual(label['_highlighted'], 'a &lt; b', 'Code with an unknown language after some time');
-				assertEqual(entry.metadata, { language }, 'Stored language');
+				assertEqual(card['_code']['_highlighted'], 'a &lt; b', 'Code before the detection');
+				await waitFor(
+					() => card['_code']['_highlighted'].startsWith('(javascript)'),
+					'the language of an entry without one was not detected',
+				);
+				assertEqual(entry.metadata, { language: { id: 'javascript', name: 'javascript' } }, 'Detected language');
 			}
-			assertEqual(steps.length, 0, 'Detection steps for code cards');
+			steps.length = 0;
 
 			const file = writeFile('example.conf', 'a < b\n'.repeat(500));
 			const card = addCard<FileItem>(createEntry('File', file));
@@ -323,6 +334,15 @@ async function testCards(extension: CopyousExtension) {
 				.map((child: St.Label) => child.text),
 			['a', 'b'],
 			'Remote file names',
+		);
+
+		const reserved = addCard<FilesItem>(createEntry('Files', 'file:///tmp/a%23b.txt\nfile:///tmp/c%3Fd%3B%25.txt'));
+		assertEqual(
+			(reserved['_content'].get_children()[1] as FilesPreview)['_files']
+				.get_children()
+				.map((child: St.Label) => child.text),
+			['a#b.txt', 'c?d;%.txt'],
+			'File names with reserved characters',
 		);
 
 		const bad = addCard<FilesItem>(createEntry('Files', 'file:///tmp/caf%E9.txt\nfile:///tmp/caf%E9-2.txt'));
