@@ -195,20 +195,22 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 		});
 	}
 
-	// Only change pseudo-classes that differ, since every change restyles and relayouts the item
+	// Only the first and the last visible card are styled, and every change restyles and relayouts the card
+	private _firstCard: St.Widget | null = null;
+	private _lastCard: St.Widget | null = null;
+
 	private updatePseudoclasses(): void {
-		const first = get_first_visible_child(this);
-		const last = get_last_visible_child(this);
-		for (const child of this.get_children()) {
-			if (!(child instanceof St.Widget)) continue;
-			if (child.has_style_pseudo_class('first-child') !== (child === first)) {
-				if (child === first) child.add_style_pseudo_class('first-child');
-				else child.remove_style_pseudo_class('first-child');
-			}
-			if (child.has_style_pseudo_class('last-child') !== (child === last)) {
-				if (child === last) child.add_style_pseudo_class('last-child');
-				else child.remove_style_pseudo_class('last-child');
-			}
+		const first = get_first_visible_child(this) as St.Widget | null;
+		const last = get_last_visible_child(this) as St.Widget | null;
+		if (this._firstCard !== first) {
+			this._firstCard?.remove_style_pseudo_class('first-child');
+			first?.add_style_pseudo_class('first-child');
+			this._firstCard = first;
+		}
+		if (this._lastCard !== last) {
+			this._lastCard?.remove_style_pseudo_class('last-child');
+			last?.add_style_pseudo_class('last-child');
+			this._lastCard = last;
 		}
 	}
 
@@ -340,6 +342,8 @@ export class ClipboardScrollContainer extends St.BoxLayout {
 	// Settings and other long-living objects have handlers for the item, so it is only freed when it is destroyed
 	private destroyItem(item: ClipboardItem): void {
 		if (this._lastFocus === item) this._lastFocus = null;
+		if (this._firstCard === item) this._firstCard = null;
+		if (this._lastCard === item) this._lastCard = null;
 		this._extents = [];
 		this.remove_child(item);
 		item.destroy();
